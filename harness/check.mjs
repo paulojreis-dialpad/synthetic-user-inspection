@@ -24,7 +24,7 @@ const sizes = get('environment', 'sizes') || []; const bad = sizes.filter(s => !
 if (bad.length) missing.push({ step: 'environment', field: 'sizes', ask: `Unknown size preset: ${bad.join(', ')}. Choose from: ${sizeNames().join(', ')}`, why: 'invalid' });
 
 // thin answers: each has a targeted follow-up. Skipped once the person keeps the answer (field id in _acknowledged).
-const add = (step, field, problem, followup) => { if (!ack.has(field)) thin.push({ step, field, problem, followup }); };
+const add = (step, field, problem, followup) => { if (!ack.has(field)) thin.push({ step, field, problem, followup, to_keep_the_answer: `add "${field}" to the _acknowledged list in the answers file` }); };
 const role = get('who', 'role'); if (role) {
   if (wc(role) < 4) add('who', 'role', `"${role}" is very short`, 'Add what they do and the situation they work in, for example the kind of company and how this task fits their day.');
   else if (/^(a |an )?(busy|non[- ]?technical|not (very )?(tech|technical)|average|typical|normal|regular|casual) (user|person|admin|employee)s?\.?$/i.test(role.trim())) add('who', 'role', 'a trait, not a person', 'What does that look like in practice? What would they do differently on this screen because of it?');
@@ -39,7 +39,7 @@ if (!unknown.length) add('knows', 'unknown', 'no unfamiliar words listed, so cop
 const freq = get('who', 'frequency'), exp = get('who', 'experience');
 if ((freq === 'Daily' && exp === 'New to this kind of tool') || (freq === 'First time' && exp === 'Expert')) add('who', 'experience', `"${freq}" and "${exp}" pull in opposite directions`, 'Which is closer to the truth?');
 for (const t of unknown) if (!ack.has('unknown-' + t) && raw.link?.scan?.visibleText && !raw.link.scan.visibleText.toLowerCase().includes(String(t).toLowerCase()) && !raw.link.scan.controlNames?.some(n => n.toLowerCase().includes(String(t).toLowerCase())))
-  thin.push({ step: 'knows', field: 'unknown-' + t, problem: `"${t}" was not found on the start screen`, followup: 'Is it on a later screen, or spelled differently? Keep it if it appears later in the flow.' });
+  thin.push({ step: 'knows', field: 'unknown-' + t, problem: `"${t}" was not found on the start screen`, followup: 'Is it on a later screen, or spelled differently? Keep it if it appears later in the flow.', to_keep_the_answer: `add "unknown-${t}" to the _acknowledged list in the answers file` });
 
 // where to go next
 const idx = id => wizard.steps.findIndex(s => s.id === id);

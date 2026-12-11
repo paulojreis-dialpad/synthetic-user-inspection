@@ -78,14 +78,14 @@ const checkMet = (check, url, text) => !check ? false : check.all ? check.all.ev
 // ---- run ----
 const allowed = new Set(adapter.safety?.allowedHosts ?? [new URL(startUrl).hostname]);
 const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s, 'i'));
-const dialogs = [], newPages = [];
+const dialogs = [], newPages = [], blockedNav = new Set();
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
 let browser, context, engine, page, visible = adapter.browser?.headless === false;
 async function start(cfg, url) {
   ({ browser, context, engine } = await openContext(size, zoom, cfg));
   // Safety: the top-level page may only navigate to allowed hosts. Scripts, images and challenge widgets from other hosts load normally.
   await context.route('**/*', r => { try { const q = r.request(); const top = q.isNavigationRequest() && q.frame().parentFrame() === null;
-    top && !allowed.has('*') && !allowed.has(new URL(q.url()).hostname) && !q.url().startsWith('data:') && !q.url().startsWith('about:') ? r.abort() : r.continue(); } catch { r.continue(); } });
+    top && !allowed.has('*') && !allowed.has(new URL(q.url()).hostname) && !q.url().startsWith('data:') && !q.url().startsWith('about:') ? (blockedNav.add(new URL(q.url()).hostname), r.abort()) : r.continue(); } catch { r.continue(); } });
   page = await context.newPage(); watch(page);
   context.on('page', p => { if (p !== page) { watch(p); newPages.push(p); } });
   await page.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(e => { throw new Error(`could not open ${url}: ${String(e).split('\n')[0]}`); });
@@ -212,6 +212,6 @@ const finalUrl = page.url();
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
 const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine,
-  provider, model: MODEL, exec_model: EXEC_MODEL, outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
+  provider, model: MODEL, exec_model: EXEC_MODEL, ...(blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

@@ -2,7 +2,7 @@
 # sw: synthetic-user-inspection command. Finds Node (PATH, nvm, or a private copy), then runs a harness command.
 #   sw setup [--yes] [--browsers] [--webkit]   first-time setup: Node, dependencies, browser check
 #   sw doctor [URL] [--live] [--json]          check the machine, model commands and one URL
-#   sw install-skill [--project DIR]           link the skill for Claude Code and Codex (global, or into a project)
+#   sw install-skill --project DIR | --global  link the skill for Claude Code and Codex (nothing happens without one of these)
 #   sw walk|batch|sweep|serve|peek|login ...   see harness/*.mjs
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SUI_HOME="${SUI_HOME:-$HOME/.synthetic-user-inspection}"
@@ -32,10 +32,23 @@ fetch_node() {
 }
 
 cmd="$1"; [ -n "$cmd" ] && shift
-if [ "$cmd" = "install-skill" ]; then   # needs no Node
-  case "$1" in --project) BASE="${2:?usage: sw install-skill --project DIR}";; *) BASE="$HOME";; esac
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "Every command takes --help."; }
+case "$cmd" in ""|-h|--help|help) usage; exit 0;; esac
+case " $* " in *" --help "*|*" -h "*) usage; exit 0;; esac
+# keep run data in one absolute place (a relative SUI_HOME would move with the current folder)
+case "$SUI_HOME" in /*) ;; *) SUI_HOME="$PWD/$SUI_HOME";; esac
+mkdir -p "$SUI_HOME" && export SUI_HOME
+if [ "$cmd" = "install-skill" ]; then   # needs no Node; never acts without an explicit choice
+  case "$1" in
+    --project) BASE="${2:?usage: sw install-skill --project DIR}"; [ -d "$BASE" ] || { echo "No such folder: $BASE"; exit 1; };;
+    --global) BASE="$HOME";;
+    *) echo "usage: sw install-skill --project DIR   (this project only, recommended)"; echo "       sw install-skill --global        (every project, in ~/.claude/skills and ~/.agents/skills)"; exit 1;;
+  esac
   for d in ".claude/skills" ".agents/skills"; do
-    mkdir -p "$BASE/$d" && ln -sfn "$HERE" "$BASE/$d/synthetic-user-inspection" && echo "linked $BASE/$d/synthetic-user-inspection"
+    T="$BASE/$d/synthetic-user-inspection"; mkdir -p "$BASE/$d"
+    if [ -L "$T" ] && [ "$(readlink "$T")" != "$HERE" ] && [ "$3" != "--force" ]; then echo "skipped $T: it already points to $(readlink "$T") (add --force to replace it)"; continue; fi
+    if [ -e "$T" ] && [ ! -L "$T" ]; then echo "skipped $T: something else is there"; continue; fi
+    ln -sfn "$HERE" "$T" && echo "linked $T"
   done
   echo "Claude Code reads .claude/skills; Codex and other agents read .agents/skills. Restart the agent to pick it up."; exit 0
 fi
@@ -55,6 +68,5 @@ fi
 
 [ -z "$NODE" ] && { echo "Node 20+ not found. Run: sw setup"; exit 1; }
 [ -d "$HERE/harness/node_modules/playwright" ] || { echo "Dependencies missing. Run: sw setup"; exit 1; }
-[ -z "$cmd" ] && { sed -n "2,6p" "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 [ -f "$HERE/harness/$cmd.mjs" ] || { echo "Unknown command: $cmd. Try: sw setup | doctor | walk | batch | sweep | serve | peek | login"; exit 1; }
 exec "$NODE" "$HERE/harness/$cmd.mjs" "$@"

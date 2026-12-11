@@ -44,6 +44,7 @@ export function collect(runDir) {
   let w = 0;
   for (const r of results) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
+    if (readJson(path.join(d, 'run.json'), {}).blocked_navigations?.length) continue;   // the tool's own host rule stopped this run: reported as a tool problem, not as an app issue
     const shotOf = s => s?.shot ? `runs/${id}/${s.shot}` : null;
     if (['gave_up', 'false_finish', 'budget'].includes(r.outcome)) {
       const last = steps[steps.length - 1] || {}, probe = last.probe || {};

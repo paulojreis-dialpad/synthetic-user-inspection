@@ -35,4 +35,10 @@ try {
   if (out.humanCheck) out.notes.push('A human check is shown to this browser. The person must pass it in a visible window (sw login); it is never bypassed.');
   if (out.signInNeeded) out.notes.push('The start page asks for a sign-in; the person signs in once in a visible window (sw login) and the session is saved.');
 } catch (e) { out.notes.push('The browser could not open the page: ' + String(e).split('\n')[0].slice(0, 120)); }
-console.log(JSON.stringify(out, null, 2));
+const ii = process.argv.indexOf('--into');
+if (ii > -1) {   // save the whole result under link.scan in the answers file and print a short summary
+  const YAML = (await import('yaml')).default, fs = await import('node:fs'), f = process.argv[ii + 1];
+  const a = fs.existsSync(f) ? (YAML.parse(fs.readFileSync(f, 'utf8')) || {}) : {};
+  a.link = { ...(a.link || {}), url: a.link?.url || url, scan: out }; fs.writeFileSync(f, YAML.stringify(a));
+  console.log(JSON.stringify({ saved_to: f, reachable: out.reachable, title: out.title, humanCheck: out.humanCheck, signInNeeded: out.signInNeeded, dismissed: out.dismissed, termCandidates: out.termCandidates, notes: out.notes }, null, 2));
+} else console.log(JSON.stringify(out, null, 2));

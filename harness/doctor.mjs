@@ -50,7 +50,7 @@ else add('model', 'info', 'codex command not found');
 if (!providers.length) add('model', 'fail', 'No model command found: neither claude nor codex', 'Install Claude Code or Codex and sign in');
 
 if (live) {   // spends a few cents of plan quota: proves each provider really answers
-  const tmp = fs.mkdtempSync(path.join(SUI_HOME, 'doctor-')); fs.mkdirSync(tmp, { recursive: true });
+  fs.mkdirSync(SUI_HOME, { recursive: true }); const tmp = fs.mkdtempSync(path.join(SUI_HOME, 'doctor-'));
   if (claude) { const r = await run(claude.path, ['-p', 'Reply with the single word OK.', '--model', 'haiku', '--tools', '', '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'], { timeout: 90000, cwd: tmp });
     add('model', /ok/i.test(r.out) ? 'ok' : 'fail', `claude live test: ${/ok/i.test(r.out) ? 'answered' : (r.timedOut ? 'timed out' : 'no answer: ' + (r.err || r.out).trim().slice(0, 100))}`, /ok/i.test(r.out) ? undefined : 'Run claude once and sign in'); }
   if (codex) { const r = await run(codex.path, ['exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', 'Reply with the single word OK.'], { timeout: 120000, cwd: tmp });

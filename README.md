@@ -21,10 +21,13 @@ You need Node 20+ (or let setup fetch one), Chrome or Edge (or let setup downloa
 ```sh
 git clone https://github.com/paulojreis-dialpad/synthetic-user-inspection
 cd synthetic-user-inspection
-bin/sw setup            # Node, dependencies and a browser check; asks before downloading anything
-bin/sw doctor --live    # proves the browser and your model command work
-bin/sw install-skill    # links the skill for Claude Code (~/.claude/skills) and Codex (~/.agents/skills)
+bin/sw setup                         # Node, dependencies and a browser check; asks before downloading anything
+bin/sw doctor --live                 # proves the browser and your model command work
+bin/sw install-skill --project DIR   # link the skill into one project (recommended); DIR is the folder you open your agent in
+# or: bin/sw install-skill --global  # every project: ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex)
 ```
+
+Restart your agent after installing so it picks the skill up. Run data (reports, saved people, browser profiles) goes in `~/.synthetic-user-inspection`; set `SUI_HOME` to use another folder. `bin/sw --help` lists every command, and every command takes `--help`.
 
 Then ask your agent to "inspect this flow as a new user" or "check how this page looks on a laptop", or run a short path yourself:
 

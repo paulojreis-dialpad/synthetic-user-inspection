@@ -75,6 +75,7 @@ const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const 
 
 const runsTable = results.length ? `<table><tr><th>Person</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr>${results.map(r => `<tr><td>${esc(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</table>` : '<p class="dim">No walkthrough runs in this report.</p>';
 for (const r of results) { if (r.outcome === 'error') problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) was stopped by a human check and was not completed.`); }
+for (const r of results) { const rj = readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}); if (rj.blocked_navigations?.length) problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) tried to open ${rj.blocked_navigations.join(', ')}, which the tool's allowed-hosts rule blocked, so what happened next says nothing about the app. Set allowedHosts to ["*"] in the adapter to let the person follow links to other sites.`); }
 for (const c of grid.filter(c => c.error)) problems.push(`Screen "${c.screen}" could not be loaded at ${c.size}: ${c.error}.`);
 const firstRun = results.map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), null)).find(Boolean);
 const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);

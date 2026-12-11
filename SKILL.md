@@ -19,8 +19,8 @@ The questions live in `wizard.yaml`. Read it and follow it.
 
 - Ask one step per message. Start with "Step N of 7: <title>".
 - Offer the options as choices if you have a question UI, otherwise as a numbered list. Always allow free text, mark the default, and accept "skip" (use the default) and "back".
-- After each answer, write it into `answers.yaml` (see `answers.example.yaml` for the shape) and run `bin/sw check answers.yaml`. It returns what is missing, what is thin, and what to ask next. Ask exactly that, no more. For a thin answer, ask the follow-up it gives. If the person keeps the answer, add the field name to `_acknowledged` in the file.
-- Step 1: after you have the link, run `bin/sw scan <url>`, save the whole JSON result (every field) under `link.scan` in the answers file, and tell the person in a sentence or two what it found. If it reports a sign-in or a human check, run `bin/sw login --adapter <file>` yourself in the background (it opens a browser window on their screen and waits until they close it), and tell them exactly what to do in that window: sign in or pass the check, then close it. Never ask the person to type commands; the only thing they do by hand is the sign-in or check itself. Never try to get past a check yourself, never hide that the browser is automated.
+- After each answer, write it into `answers.yaml` (see `answers.example.yaml` for the shape) and run `bin/sw check answers.yaml`. It returns what is missing, what is thin, and what to ask next. Ask exactly that, no more. For a thin answer, ask the follow-up it gives. If the person keeps the answer, add the field name (the check prints it as `to_keep_the_answer`) to the `_acknowledged` list in the file.
+- Step 1: after you have the link, run `bin/sw scan <url> --into answers.yaml` (it saves the whole result under `link.scan` and prints a short summary), and tell the person in a sentence or two what it found. If it reports a sign-in or a human check, run `bin/sw login --adapter <file>` yourself in the background (it opens a browser window on their screen and waits until they close it), and tell them exactly what to do in that window: sign in or pass the check, then close it. Never ask the person to type commands; the only thing they do by hand is the sign-in or check itself. Never try to get past a check yourself, never hide that the browser is automated.
 - Step 4 (what they know): offer candidate terms from `scan.termCandidates`, a few at a time, and ask which this person would not recognise. Use the exact text as it appears on screen.
 - Step 3: if `bin/sw personas` lists saved people, offer them.
 - Do not coach the answers toward what you think the app does. The person describes their user; you do not.
@@ -29,7 +29,7 @@ The questions live in `wizard.yaml`. Read it and follow it.
 ## Running
 
 1. `bin/sw build answers.yaml` writes the test files and prints the test folder.
-2. `bin/sw batch --test <test folder>/test.yaml --out <run folder>`. Pick a run folder next to the test folder. It runs the walkthroughs, then the size check. The model commands used are the person's own `claude` or `codex` (`--provider` in test.yaml); no API key.
+2. `bin/sw batch --test <test folder>/test.yaml` (it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the person's own `claude` or `codex` (`--provider` in test.yaml); no API key.
 3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK`. When you see it, tell the person to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask the person to type a command.
 
 ## Reporting
