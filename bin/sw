@@ -44,13 +44,14 @@ if [ "$cmd" = "install-skill" ]; then   # needs no Node; never acts without an e
     --global) BASE="$HOME";;
     *) echo "usage: sw install-skill --project DIR   (this project only, recommended)"; echo "       sw install-skill --global        (every project, in ~/.claude/skills and ~/.agents/skills)"; exit 1;;
   esac
+  LINKED=0
   for d in ".claude/skills" ".agents/skills"; do
     T="$BASE/$d/synthetic-user-inspection"; mkdir -p "$BASE/$d"
     if [ -L "$T" ] && [ "$(readlink "$T")" != "$HERE" ] && [ "$3" != "--force" ]; then echo "skipped $T: it already points to $(readlink "$T") (add --force to replace it)"; continue; fi
     if [ -e "$T" ] && [ ! -L "$T" ]; then echo "skipped $T: something else is there"; continue; fi
-    ln -sfn "$HERE" "$T" && echo "linked $T"
+    ln -sfn "$HERE" "$T" 2>/dev/null && { echo "linked $T"; LINKED=1; } || echo "could not link $T (no permission?)"
   done
-  echo "Claude Code reads .claude/skills; Codex and other agents read .agents/skills. Restart the agent to pick it up."; exit 0
+  [ "$LINKED" = 1 ] && echo "Claude Code reads .claude/skills; Codex and other agents read .agents/skills. Restart the agent to pick it up."; [ "$LINKED" = 1 ] && exit 0 || exit 1
 fi
 case " $* " in *" --yes "*|*" -y "*) YES=1;; esac
 NODE="$(find_node)"

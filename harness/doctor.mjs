@@ -23,7 +23,8 @@ if (proxy) add('network', 'info', 'A proxy is set in the environment; browsers s
 
 // ---- browsers ----
 const pwVersion = createRequire(import.meta.url)('playwright/package.json').version;
-const tries = [
+const inCodexSandbox = !!process.env.CODEX_SANDBOX && !process.env.SUI_TRY_BROWSERS_IN_SANDBOX;
+const tries = inCodexSandbox ? [] : [
   ['bundled Chromium', () => chromium.launch()],
   ['installed Chrome', () => chromium.launch({ channel: 'chrome' })],
   ['installed Edge', () => chromium.launch({ channel: 'msedge' })],
@@ -34,7 +35,8 @@ for (const [label, launch] of tries) {
   try { const b = await launch(); const p = await b.newPage(); await p.setContent('<title>x</title><h1>ok</h1>'); const shot = await p.screenshot(); await b.close(); if (shot.length > 500) { usable.push(label); add('browser', 'ok', `${label} starts and takes screenshots`); } }
   catch (e) { add('browser', label.includes('bundled') || label.includes('WebKit') ? 'info' : 'info', `${label}: not available (${String(e).split('\n')[0].replace(/^Error: browserType.launch: /, '').slice(0, 80)})`); }
 }
-if (!usable.length) add('browser', 'fail', 'No browser can be started', 'Install Google Chrome or Microsoft Edge, or run: sw setup --browsers (downloads Chromium, about 150 MB)');
+if (inCodexSandbox) add('browser', 'fail', 'Running inside Codex\'s sandbox: browsers cannot start here (they crash, and macOS shows "quit unexpectedly" dialogs), so they were not tried', 'Run this command again outside the sandbox: ask Codex for permission to run it without the sandbox. Do the same for scan, sizes, copy, login and batch');
+else if (!usable.length) add('browser', 'fail', 'No browser can be started', 'Install Google Chrome or Microsoft Edge, or run: sw setup --browsers (downloads Chromium, about 150 MB)');
 else if (!usable.some(u => /Chromium|Chrome|Edge/.test(u))) add('browser', 'fail', 'Only WebKit works; desktop sizes need a Chromium-based browser', 'Install Google Chrome, or run: sw setup --browsers');
 else if (!usable.includes('WebKit (Safari engine)')) add('browser', 'info', 'WebKit is not installed; tablet and big-phone presets fall back to Chromium with mobile emulation', 'Optional: sw setup --browsers --webkit');
 

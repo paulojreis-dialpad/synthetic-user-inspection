@@ -100,7 +100,7 @@ async function showToPerson() {
 }
 await start(adapter.browser, startUrl);
 
-const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget';
+const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
 const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await page.title().catch(() => '') + ' ' + await page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '').catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -200,6 +200,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   await settle(page);
   const after = await snapshotAll(page); const h2 = stateHash(after);
   const changed = h2 !== hash || opened; deadEnds = changed ? 0 : deadEnds + 1;
+  if (page.url().startsWith('chrome-error:')) { netError = true; entry.note = 'the browser could not load the page (network error)'; }
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
   log.push(entry);
@@ -212,6 +213,6 @@ const finalUrl = page.url();
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
 const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine,
-  provider, model: MODEL, exec_model: EXEC_MODEL, ...(blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
+  provider, model: MODEL, exec_model: EXEC_MODEL, ...(blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(netError ? { net_error: true } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

@@ -13,6 +13,8 @@ You (the agent) run a short wizard with the person, then run `sw`, a command-lin
 
 Run `bin/sw doctor`. If it reports problems or says dependencies are missing, run `bin/sw setup` (it asks before downloading anything) and show the person any message it prints. Do not continue until `doctor` says "Ready to run".
 
+In Codex, anything that opens a browser (`doctor`, `scan`, `sizes`, `copy`, `login`, `batch`) must run outside Codex's sandbox: ask for that permission when you run it. Inside the sandbox browsers crash and macOS shows "quit unexpectedly" dialogs. `doctor` detects the sandbox and says so.
+
 ## The wizard
 
 The questions live in `wizard.yaml`. Read it and follow it.
