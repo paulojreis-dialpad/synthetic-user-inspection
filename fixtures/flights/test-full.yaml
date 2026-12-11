@@ -1,0 +1,10 @@
+test:
+  adapter: ../../adapters/flights-fixture.yaml
+  task: task-find-direct.yaml
+  personas: [persona-occasional-traveller.yaml]
+  runs: 2
+  sizes: [small-laptop, phone]
+  sweep_sizes: [phone, tablet, small-laptop, laptop, monitor]
+  extra_screens: extra-screens.json
+  checks: [sizes, copy, walkthrough]
+  base: "http://127.0.0.1:8765"

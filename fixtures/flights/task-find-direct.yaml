@@ -1,0 +1,6 @@
+task:
+  id: find-direct-flight
+  goal: "Find a direct flight from London to New York for next month and pick one, getting as far as entering passenger details."
+  start: { url: "/index.html" }
+  success_check: { textIncludes: "Passenger details" }
+  budget: { max_steps: 14, max_backtracks: 3 }

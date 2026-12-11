@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Just a moment</title></head><body>
+<div><h1>Quick check before we load the page</h1><p>Tick the box to confirm you are human.</p><label><input type="checkbox"> I am human</label></div>
+<iframe id="cmp" title="privacy" src="http://127.0.0.1:8766/consent-frame.html" style="position:fixed;inset:5% 10%;width:80%;height:85%;border:1px solid #888;z-index:1000;background:#fff"></iframe>
+<script>
+const headless = /HeadlessChrome/.test(navigator.userAgent);
+addEventListener('message', e => { if (e.data === 'consent-done') { document.getElementById('cmp').remove(); if (!headless) setTimeout(() => location.replace('index.html'), 5000); } });
+</script></body></html>

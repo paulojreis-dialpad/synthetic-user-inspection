@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skyfinder: search flights</title><link rel="stylesheet" href="style.css"></head>
+<body><header><a class="brand" href="index.html">Skyfinder</a><a href="#">Hotels</a><a href="#">Car hire</a><a href="#">Explore</a></header>
+<div class="promo">Where to next?</div>
+<main><section class="card"><h1>Search flights</h1>
+<div class="row seg" role="group" aria-label="Trip type"><button type="button" class="on">Return</button><button type="button">One way</button><button type="button">Open-jaw</button><button type="button">Multi-city</button></div>
+<form action="results.html" method="get">
+<div class="row">
+<div><label for="from">From</label><input id="from" name="from" placeholder="City or airport"></div>
+<button type="button" class="swap" id="swap">⇄</button>
+<div><label for="to">To</label><input id="to" name="to" placeholder="City or airport"></div>
+<div><label for="dep">Depart</label><input id="dep" name="dep" type="date"></div>
+<div><label for="ret">Return</label><input id="ret" name="ret" type="date"></div>
+</div>
+<div class="row">
+<div><label for="cls">Fare class (RBD)</label><select id="cls" name="cls"><option>Y: Economy</option><option>W</option><option>J: Business</option><option>F</option></select></div>
+<div><label for="pax">Travellers</label><select id="pax" name="pax"><option>1 adult</option><option>2 adults</option><option>2 adults, 1 child</option></select></div>
+<div><label><input type="checkbox" name="flex" style="min-width:0;height:auto"> Flex window</label></div>
+</div>
+<button class="primary" type="submit" id="search">Search</button>
+</form></section></main>
+<script>document.getElementById('swap').onclick=()=>{const f=document.getElementById('from'),t=document.getElementById('to');[f.value,t.value]=[t.value,f.value]}</script>
+</body></html>

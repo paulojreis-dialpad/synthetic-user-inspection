@@ -1,0 +1,7 @@
+adapter:
+  id: flights-fixture
+  start: { base: "http://127.0.0.1:8765", url: "/index.html" }
+  safety:
+    allowedHosts: ["127.0.0.1"]
+    blockedClickNames: []
+  sizes: all

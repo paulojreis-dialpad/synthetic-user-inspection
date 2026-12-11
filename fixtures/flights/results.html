@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skyfinder: results</title><link rel="stylesheet" href="style.css"></head>
+<body><header><a class="brand" href="index.html">Skyfinder</a><a href="#">Hotels</a><a href="#">Car hire</a><a href="#">Explore</a></header>
+<main><div id="err" class="err" style="display:none">Error 4012: invalid itinerary</div>
+<div id="res" class="card"><h1>Flights</h1>
+<div class="filters"><label><input type="checkbox" style="min-width:0;height:auto"> Direct only</label><label><input type="checkbox" style="min-width:0;height:auto"> Self-transfer risk</label><label><input type="checkbox" style="min-width:0;height:auto"> Hide nonref fares</label></div>
+<div class="scroller"><table class="tbl"><thead><tr><th>Airline</th><th>Depart</th><th>Arrive</th><th>Duration</th><th>Stops</th><th>Price</th><th></th></tr></thead><tbody>
+<tr><td><span class="airline">Northern Atlantic Airways</span></td><td>08:15</td><td>11:40</td><td>3h 25m</td><td>Direct</td><td>£182</td><td><button class="primary sel">Select</button></td></tr>
+<tr><td><span class="airline">Pacific Meridian Express</span></td><td>10:05</td><td>16:30</td><td>6h 25m</td><td>1 stop</td><td>£131</td><td><button class="primary sel">Select</button></td></tr>
+<tr><td><span class="airline">Iberia Connect</span></td><td>13:20</td><td>16:45</td><td>3h 25m</td><td>Direct</td><td>£204</td><td><button class="primary sel">Select</button></td></tr>
+</tbody></table></div></div></main>
+<div class="overlay" id="ov"><div class="modal" style="position:relative"><h2>Passenger details</h2><p>Names must match your passport.</p>
+<div class="row"><div><label for="fn">First name</label><input id="fn"></div><div><label for="ln">Last name</label><input id="ln"></div></div>
+<div class="actions"><button class="primary" id="cont">Continue</button></div></div></div>
+<script>
+const q=new URLSearchParams(location.search);
+if(!q.get('to')){document.getElementById('err').style.display='block';document.getElementById('res').style.display='none'}
+document.querySelectorAll('.sel').forEach(b=>b.onclick=()=>document.getElementById('ov').classList.add('open'));
+document.getElementById('cont').onclick=()=>{document.getElementById('ov').classList.remove('open')};
+</script></body></html>

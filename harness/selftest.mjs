@@ -1,0 +1,31 @@
+// Self-test with no model: serves the fixture, runs the size check, and asserts that the planted layout defects are found.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url)), fixture = path.join(here, '../fixtures/flights');
+const run = (file, args) => new Promise(res => { const p = spawn(process.execPath, [path.join(here, file), ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o, p })); });
+const srv = spawn(process.execPath, [path.join(here, 'serve.mjs'), fixture, '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const base = await new Promise(r => srv.stdout.once('data', d => r(String(d).trim())));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-selftest-'));
+let failed = 0;
+try {
+  const r = await run('sweep.mjs', ['--screens', path.join(fixture, 'screens.json'), '--out', tmp, '--base', base, '--sizes', 'phone,small-laptop,monitor']);
+  if (r.c !== 0) throw new Error('sweep failed:\n' + r.o.slice(-500));
+  const grid = JSON.parse(fs.readFileSync(path.join(tmp, 'size-grid.json'), 'utf8'));
+  const has = (screen, size, kind) => grid.some(c => c.screen === screen && c.size === size && (c.flags || []).some(f => f.kind === kind));
+  const check = (name, ok) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}`); if (!ok) failed++; };
+  check('no screen failed to load', grid.every(c => !c.error));
+  check('search button is below the fold on a small laptop', has('search', 'small-laptop', 'primary-below-fold'));
+  check('...but not on a monitor', !has('search', 'monitor', 'primary-below-fold'));
+  check('icon-only button has no name', has('search', 'small-laptop', 'control-without-name'));
+  check('results table scrolls sideways inside the page', has('results', 'small-laptop', 'inner-horizontal-scroll'));
+  check('airline names are cut off', has('results', 'small-laptop', 'clipped-text'));
+  check('dialog is taller than a small laptop window', has('passenger-dialog', 'small-laptop', 'dialog-taller-than-window'));
+  check('...but fits on a monitor', !has('passenger-dialog', 'monitor', 'dialog-taller-than-window'));
+  check('phone shows small tap targets', has('search', 'phone', 'small-touch-target'));
+  const rep = await run('report.mjs', [tmp, '--no-model']);
+  check('report.html is built without a model', rep.c === 0 && fs.existsSync(path.join(tmp, 'report.html')));
+} catch (e) { console.error(e.message); failed++; }
+finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+console.log(failed ? `\n${failed} check(s) failed` : '\nAll checks passed');
+process.exit(failed ? 1 : 0);

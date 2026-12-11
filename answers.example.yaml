@@ -1,0 +1,21 @@
+# Written by the agent during the wizard. `sw check answers.yaml` says what is missing; `sw build answers.yaml` makes the test files.
+link: { url: "https://example.com/app" }
+flow:
+  goal: "Make sure calls to Sales go to voicemail after 6pm on weekdays"
+  start: "the link from step 1"
+  done_when: "Some text appears on the page"
+  done_value: "Saved"
+who:
+  role: "Office manager at a 40-person company who runs the phone system on the side"
+  frequency: "A few times a year"
+  experience: "New to this kind of tool"
+  reading: "Skims headings and buttons"
+  patience: "Gives up after 3 dead ends"
+  avoids: ["Anything that looks destructive"]
+knows:
+  unknown: ["Routing", "Overflow"]
+  wrong_ideas: { "Routing": "forwarding calls to someone's mobile" }
+  known: ["departments", "voicemail"]
+environment: { sizes: [small-laptop, phone], zoom: "100%" }
+context: { why: "A new hire starts Monday and Sales keeps getting after-hours calls", time: "A few minutes" }
+review: { checks: [sizes, copy, walkthrough], runs: "3", save_persona: "yes" }

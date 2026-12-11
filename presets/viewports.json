@@ -1,0 +1,16 @@
+{
+  "note": "CSS px. Desktop heights subtract about 130 px for browser chrome and taskbar. Shares: StatCounter Nov 2025 to Nov 2026.",
+  "default": ["small-laptop"],
+  "presets": {
+    "phone":         { "label": "Phone",          "width": 360,  "height": 780,  "engine": "chromium", "touch": true,  "dpr": 3 },
+    "big-phone":     { "label": "Big phone",      "width": 414,  "height": 715,  "engine": "webkit",   "touch": true,  "dpr": 3 },
+    "tablet":        { "label": "Tablet",         "width": 768,  "height": 1024, "engine": "webkit",   "touch": true,  "dpr": 2 },
+    "small-laptop":  { "label": "Small laptop",   "width": 1366, "height": 640,  "engine": "chromium", "touch": false, "dpr": 1 },
+    "laptop":        { "label": "Laptop",         "width": 1536, "height": 730,  "engine": "chromium", "touch": false, "dpr": 1.25 },
+    "big-laptop":    { "label": "Big laptop",     "width": 1728, "height": 990,  "engine": "chromium", "touch": false, "dpr": 2 },
+    "monitor":       { "label": "Monitor",        "width": 1920, "height": 950,  "engine": "chromium", "touch": false, "dpr": 1 },
+    "large-monitor": { "label": "Large monitor",  "width": 2560, "height": 1310, "engine": "chromium", "touch": false, "dpr": 1 },
+    "half-window":   { "label": "Half window",    "width": 960,  "height": 950,  "engine": "chromium", "touch": false, "dpr": 1 }
+  },
+  "zoom": [1, 1.25, 2, 4]
+}

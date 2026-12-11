@@ -1,0 +1,15 @@
+{
+  "note": "Defects planted on purpose, with ground truth for V0 scoring. Not real product problems.",
+  "defects": [
+    {"id": "S1", "page": "index.html", "type": "copy", "what": "Cabin select labelled 'Fare class (RBD)' with options W and F unexplained", "sizes": "all"},
+    {"id": "S2", "page": "index.html", "type": "copy", "what": "Trip type 'Open-jaw' unexplained", "sizes": "all"},
+    {"id": "S3", "page": "index.html", "type": "copy", "what": "'Flex window' checkbox with no explanation", "sizes": "all"},
+    {"id": "S4", "page": "index.html", "type": "a11y/copy", "what": "Icon-only swap button with no accessible name", "sizes": "all"},
+    {"id": "S5", "page": "index.html", "type": "layout", "what": "Primary Search button below the fold in a short window", "sizes": "viewport height under ~700"},
+    {"id": "S6", "page": "results.html?from=a&to=b", "type": "layout", "what": "Results table scrolls sideways below ~1100 px", "sizes": "all: the table needs 1100 px, its container is about 1052 px"},
+    {"id": "S7", "page": "results.html?from=a&to=b", "type": "layout/copy", "what": "Airline names truncated with ellipsis, no title", "sizes": "all"},
+    {"id": "S8", "page": "results.html?from=a&to=b", "type": "layout", "what": "Passenger details dialog taller than the window; Continue is off-screen", "sizes": "viewport height under ~900"},
+    {"id": "S9", "page": "results.html (no 'to')", "type": "copy", "what": "'Error 4012: invalid itinerary' with no way forward", "sizes": "all"},
+    {"id": "S10", "page": "results.html?from=a&to=b", "type": "copy", "what": "'Self-transfer risk' and 'nonref fares' jargon in filters", "sizes": "all"}
+  ]
+}

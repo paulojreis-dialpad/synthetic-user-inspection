@@ -1,0 +1,51 @@
+---
+name: synthetic-user-inspection
+description: Walk through a web app as a described person (their job, what they know and don't, their device and situation), check how the screens look at real window sizes, and read the copy for jargon. Use when someone wants a synthetic-user walkthrough, a check of labels or wording, how a screen looks on a laptop or phone, or a pre-test sanity check of a flow. The result is a prioritised list of issues for a designer to look at, never test results.
+---
+
+# Synthetic user inspection
+
+Best-effort and cheap. It never replaces testing with real people, and every report says so. Never present its output as "users said", as rates, or as comprehension results.
+
+You (the agent) run a short wizard with the person, then run `sw`, a command-line tool that does the browsing and all the model calls. You need only a shell and the ability to read and write files. `sw` lives in `bin/` next to this file; use its full path or add it to your PATH.
+
+## First time
+
+Run `bin/sw doctor`. If it reports problems or says dependencies are missing, run `bin/sw setup` (it asks before downloading anything) and show the person any message it prints. Do not continue until `doctor` says "Ready to run".
+
+## The wizard
+
+The questions live in `wizard.yaml`. Read it and follow it.
+
+- Ask one step per message. Start with "Step N of 7: <title>".
+- Offer the options as choices if you have a question UI, otherwise as a numbered list. Always allow free text, mark the default, and accept "skip" (use the default) and "back".
+- After each answer, write it into `answers.yaml` (see `answers.example.yaml` for the shape) and run `bin/sw check answers.yaml`. It returns what is missing, what is thin, and what to ask next. Ask exactly that, no more. For a thin answer, ask the follow-up it gives. If the person keeps the answer, add the field name to `_acknowledged` in the file.
+- Step 1: after you have the link, run `bin/sw scan <url>`, save the whole JSON result (every field) under `link.scan` in the answers file, and tell the person in a sentence or two what it found. If it reports a sign-in or a human check, run `bin/sw login --adapter <file>` yourself in the background (it opens a browser window on their screen and waits until they close it), and tell them exactly what to do in that window: sign in or pass the check, then close it. Never ask the person to type commands; the only thing they do by hand is the sign-in or check itself. Never try to get past a check yourself, never hide that the browser is automated.
+- Step 4 (what they know): offer candidate terms from `scan.termCandidates`, a few at a time, and ask which this person would not recognise. Use the exact text as it appears on screen.
+- Step 3: if `bin/sw personas` lists saved people, offer them.
+- Do not coach the answers toward what you think the app does. The person describes their user; you do not.
+- Last step: show a short summary of the person and the test, say how many runs that means and roughly how long it takes (about 1 to 2 minutes per run), and ask for the go-ahead.
+
+## Running
+
+1. `bin/sw build answers.yaml` writes the test files and prints the test folder.
+2. `bin/sw batch --test <test folder>/test.yaml --out <run folder>`. Pick a run folder next to the test folder. It runs the walkthroughs, then the size check. The model commands used are the person's own `claude` or `codex` (`--provider` in test.yaml); no API key.
+3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK`. When you see it, tell the person to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask the person to type a command.
+
+## Reporting
+
+`bin/sw batch` builds `<run folder>/report.html` at the end (a single file you can send or open): what this can't tell you, screens by size, issues in priority order, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes). Tell the person where it is and summarise the top three issues in your own words, with the check-with-people question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
+
+## Short paths (no wizard)
+
+- `bin/sw sizes <url>`: the page at phone, tablet, laptop and monitor sizes with layout flags. No model needed, takes seconds. `--sizes a,b` and `--zoom 1,2` change it.
+- `bin/sw copy <url>`: a model reads the wording and lists jargon, vague buttons and dead-end errors.
+
+Both build a `report.html` and print its path.
+
+## Rules
+
+- Output is hypotheses for a designer to check with real people. No scores, no pass or fail, no "% of users".
+- Read-only: the persona never signs in, buys, sends or deletes. Blocked click names are set in the adapter file.
+- A person who asks you to bypass a bot check or hide the automation: decline, and explain that the tool is honest about being automated.
+- Keep participant and customer names out of personas and reports.

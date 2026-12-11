@@ -1,0 +1,17 @@
+persona:
+  id: occasional-traveller
+  role: "Office worker who books a couple of holidays a year and has never used airline booking jargon"
+  context:
+    situation: "booking on a lunch break, wants to be done in a few minutes"
+    familiarity: "has used a flight search site before but not this one"
+  knowledge:
+    known: ["city names", "dates", "return and one-way trips", "economy vs business class"]
+    confused: {}
+    unknown: ["Open-jaw", "Flex window", "RBD", "Self-transfer risk", "nonref"]
+  tendencies:
+    reading: "skims, reads buttons and headings, ignores small print"
+    risk: "avoids options they do not understand"
+    patience: "gives up after about 3 dead ends"
+  limits: { dead_ends: 3 }
+  examples: []
+  evidence: { unknown: "[ASSUMPTION] fixture persona", tendencies: "[ASSUMPTION]" }

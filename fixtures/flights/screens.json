@@ -1,0 +1,6 @@
+[
+  { "id": "search", "url": "/index.html" },
+  { "id": "results", "url": "/results.html?from=LON&to=NYC" },
+  { "id": "passenger-dialog", "url": "/results.html?from=LON&to=NYC", "clicks": [".sel"] },
+  { "id": "error", "url": "/results.html?from=LON" }
+]

@@ -1,0 +1,58 @@
+# synthetic-user-inspection
+
+An agent skill and command-line tool that walks through a web app as a described person, checks how the screens look at real window sizes, and reads the copy for jargon. It hands back one HTML report with a prioritised list of issues.
+
+It is a cheap, best-effort inspection aid. It never replaces testing with real people. Every report says so, and its output is hypotheses to check, not findings: no scores, no pass or fail, no "% of users".
+
+Works with Claude Code and Codex (any agent that can run a shell command and read files). The tool does all browsing and model calls itself, using your own `claude` or `codex` command, so there are no API keys.
+
+## What you get
+
+- `sw sizes <url>`: the page at phone, tablet, laptop and monitor sizes with layout flags. No model, takes seconds.
+- `sw copy <url>`: a model reads the wording and lists jargon, vague buttons and dead-end errors.
+- The wizard: your agent asks, one step at a time, for the link, the flow, who the person is, what they know and don't, where they use it and their situation. Then it runs the walkthroughs, the size check and the wording review, and builds `report.html`.
+
+The report has a short "what this can't tell you" box, every screen at every size with the flagged areas outlined, the issues most important first (stops the task, repeated, causes confusion, cosmetic), a question to check each issue with real people, and an appendix.
+
+## Install
+
+You need Node 20+ (or let setup fetch one), Chrome or Edge (or let setup download Chromium), and the `claude` or `codex` command signed in.
+
+```sh
+git clone https://github.com/paulojreis-dialpad/synthetic-user-inspection
+cd synthetic-user-inspection
+bin/sw setup            # Node, dependencies and a browser check; asks before downloading anything
+bin/sw doctor --live    # proves the browser and your model command work
+bin/sw install-skill    # links the skill for Claude Code (~/.claude/skills) and Codex (~/.agents/skills)
+```
+
+Then ask your agent to "inspect this flow as a new user" or "check how this page looks on a laptop", or run a short path yourself:
+
+```sh
+bin/sw sizes https://example.com
+bin/sw copy https://example.com
+```
+
+## How it works
+
+A walkthrough is a loop owned by code: a persona model sees only a screenshot and the text visible in it, a second call picks the control it described, and code clicks, counts steps and dead ends, and checks success. The persona's "doesn't know X" is an instruction, not something hidden from the model, so findings that depend on unfamiliar words are weaker evidence. A review pass merges duplicates and drops findings the screenshots don't support.
+
+Safety: read-only by default (allowed hosts, blocked click names such as sign in, buy, delete). Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a headless run opens a visible window and waits for a person.
+
+## Status
+
+Early (v0.1). Tested end to end on the local fixture in `fixtures/flights/` (a flight-search mock with ten planted defects) and on a few public sites. Not yet tried with real designers on real flows. See `PLAN.md` for the plan and what was verified, and `docs/NOTES.md` for decisions.
+
+Known gaps: Windows is untested; keyboard-only and screen-reader checks are not built; the persona's knowledge limits are prompt-only; the quality of the findings has not been calibrated against real studies.
+
+## Develop
+
+```sh
+cd harness && npm ci && node selftest.mjs   # size check against the fixture, no model needed
+```
+
+Layout: `SKILL.md` and `AGENTS.md` (agent instructions), `wizard.yaml` (the questions), `bin/sw` (entry point), `harness/` (the tool), `presets/` (window sizes), `adapters/` (per-app settings), `fixtures/` (test app), `report-outline.md`.
+
+## Licence
+
+None yet: all rights reserved.

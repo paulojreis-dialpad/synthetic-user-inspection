@@ -1,0 +1,60 @@
+#!/bin/sh
+# sw: synthetic-user-inspection command. Finds Node (PATH, nvm, or a private copy), then runs a harness command.
+#   sw setup [--yes] [--browsers] [--webkit]   first-time setup: Node, dependencies, browser check
+#   sw doctor [URL] [--live] [--json]          check the machine, model commands and one URL
+#   sw install-skill [--project DIR]           link the skill for Claude Code and Codex (global, or into a project)
+#   sw walk|batch|sweep|serve|peek|login ...   see harness/*.mjs
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+SUI_HOME="${SUI_HOME:-$HOME/.synthetic-user-inspection}"
+
+node_ok() { [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)' 2>/dev/null; }
+find_node() {
+  for n in "$(command -v node 2>/dev/null)" "$SUI_HOME/node/bin/node" $(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V -r); do
+    node_ok "$n" && { echo "$n"; return; }
+  done
+}
+confirm() { [ "$YES" = 1 ] && return 0; [ -t 0 ] || return 1; printf '%s [y/N] ' "$1"; read -r a; case "$a" in y|Y|yes) return 0;; esac; return 1; }
+
+fetch_node() {
+  V=v22.22.2
+  case "$(uname -s)" in Darwin) OS=darwin;; Linux) OS=linux;; *) echo "Automatic Node install supports macOS and Linux. On Windows, install Node 20+ from nodejs.org and run this again."; exit 1;; esac
+  case "$(uname -m)" in arm64|aarch64) ARCH=arm64;; x86_64|amd64) ARCH=x64;; *) echo "Unsupported CPU: $(uname -m)"; exit 1;; esac
+  F="node-$V-$OS-$ARCH.tar.gz"; URL="https://nodejs.org/dist/$V"
+  echo "Node 20 or newer was not found."
+  confirm "Download Node $V (about 45 MB) from nodejs.org into $SUI_HOME/node?" || { echo "Skipped. Install Node 20+ yourself (nodejs.org) and run: sw setup"; exit 1; }
+  mkdir -p "$SUI_HOME/dl" && cd "$SUI_HOME/dl" || exit 1
+  curl -fsSL -o SHASUMS256.txt "$URL/SHASUMS256.txt" && curl -fL --progress-bar -o "$F" "$URL/$F" || { echo "Download failed. Check your network or proxy."; exit 1; }
+  WANT="$(grep " $F\$" SHASUMS256.txt | cut -d' ' -f1)"
+  if command -v shasum >/dev/null 2>&1; then GOT="$(shasum -a 256 "$F" | cut -d' ' -f1)"; else GOT="$(sha256sum "$F" | cut -d' ' -f1)"; fi
+  [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { echo "Checksum mismatch for $F. Not installing."; rm -f "$F"; exit 1; }
+  rm -rf "$SUI_HOME/node" && mkdir -p "$SUI_HOME/node" && tar -xzf "$F" -C "$SUI_HOME/node" --strip-components=1 && rm -f "$F"
+  echo "Node $V installed in $SUI_HOME/node (checksum verified)."
+}
+
+cmd="$1"; [ -n "$cmd" ] && shift
+if [ "$cmd" = "install-skill" ]; then   # needs no Node
+  case "$1" in --project) BASE="${2:?usage: sw install-skill --project DIR}";; *) BASE="$HOME";; esac
+  for d in ".claude/skills" ".agents/skills"; do
+    mkdir -p "$BASE/$d" && ln -sfn "$HERE" "$BASE/$d/synthetic-user-inspection" && echo "linked $BASE/$d/synthetic-user-inspection"
+  done
+  echo "Claude Code reads .claude/skills; Codex and other agents read .agents/skills. Restart the agent to pick it up."; exit 0
+fi
+case " $* " in *" --yes "*|*" -y "*) YES=1;; esac
+NODE="$(find_node)"
+
+if [ "$cmd" = "setup" ]; then
+  [ -z "$NODE" ] && { fetch_node; NODE="$(find_node)"; }
+  [ -z "$NODE" ] && exit 1
+  NODEDIR="$(dirname "$NODE")"
+  if [ ! -d "$HERE/harness/node_modules/playwright" ]; then
+    echo "Installing dependencies (one-time)..."
+    (cd "$HERE/harness" && PATH="$NODEDIR:$PATH" npm install --ignore-scripts --no-audit --no-fund --loglevel=error) || { echo "Dependency install failed. Check your network or npm registry settings."; exit 1; }
+  fi
+  exec "$NODE" "$HERE/harness/setup.mjs" "$@"
+fi
+
+[ -z "$NODE" ] && { echo "Node 20+ not found. Run: sw setup"; exit 1; }
+[ -d "$HERE/harness/node_modules/playwright" ] || { echo "Dependencies missing. Run: sw setup"; exit 1; }
+[ -z "$cmd" ] && { sed -n "2,6p" "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+[ -f "$HERE/harness/$cmd.mjs" ] || { echo "Unknown command: $cmd. Try: sw setup | doctor | walk | batch | sweep | serve | peek | login"; exit 1; }
+exec "$NODE" "$HERE/harness/$cmd.mjs" "$@"

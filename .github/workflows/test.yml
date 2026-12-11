@@ -1,0 +1,13 @@
+name: test
+on: [push, pull_request]
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd harness && npm ci --ignore-scripts
+      - run: cd harness && npx playwright install --with-deps chromium
+      - run: cd harness && for f in *.mjs; do node --check "$f"; done
+      - run: cd harness && node selftest.mjs

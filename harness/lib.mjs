@@ -1,0 +1,172 @@
+// Shared helpers: viewports, browser launch, element map, layout checks.
+import { chromium, webkit } from 'playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Wording of human checks (captchas, bot screens). Matching one means: stop and let a person handle it, never the persona.
+export const HUMAN_CHECK = /captcha|are you a person or a robot|verify(ing)? you are (a )?human|unusual traffic|just a moment|performing security verification|security verification|quick check before|confirm you are (a )?human|tick the box|cloudflare asks|checking (if|that) you are (a )?human|checking your browser|attention required|protect against malicious bots|ray id/i;
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const presets = JSON.parse(fs.readFileSync(path.join(ROOT, 'presets/viewports.json'), 'utf8'));
+
+export function sizeList(arg) {
+  const names = (arg ? arg.split(',') : presets.default).map(s => s.trim()).filter(Boolean);
+  for (const n of names) if (!presets.presets[n]) throw new Error(`unknown size preset: ${n}. Known: ${Object.keys(presets.presets).join(', ')}`);
+  return names.map(n => ({ name: n, ...presets.presets[n] }));
+}
+
+// Start Chromium with whatever is installed: bundled build, then Chrome, then Edge. WebKit falls back to Chromium emulation.
+const CHROMIUM_OPTIONS = [{}, { channel: 'chrome' }, { channel: 'msedge' }];
+export async function launchChromium() {
+  for (const o of CHROMIUM_OPTIONS) { try { return await chromium.launch(o); } catch {} }
+  throw new Error('No browser could be started. Install Google Chrome or Microsoft Edge, or run: sw setup --browsers');
+}
+async function launchPersistent(dir, opts) {
+  for (const o of CHROMIUM_OPTIONS) { try { return await chromium.launchPersistentContext(dir, { ...opts, ...o }); } catch (e) { if (!/Executable doesn't exist|not found/i.test(String(e))) throw e; } }
+  throw new Error('No browser could be started. Install Google Chrome or Microsoft Edge, or run: sw setup --browsers');
+}
+
+export async function openContext(size, zoom = 1, browserCfg = null) {
+  const viewport = { width: Math.round(size.width / zoom), height: Math.round(size.height / zoom) };
+  if (browserCfg?.profile) {   // a saved profile: a person signs in or passes any check once via `sw login`
+    const dir = browserCfg.profile.replace(/^~/, process.env.HOME);
+    const headless = browserCfg.headless ?? false;
+    // A visible window is for a person: use its real size (window = preset plus the browser's own toolbar), never an emulated size that can disagree with it.
+    const context = await launchPersistent(dir, { ...(browserCfg.channel ? { channel: browserCfg.channel } : {}), headless, locale: 'en-GB',
+      ...(headless ? { viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch } : { viewport: null, args: [`--window-size=${Math.round(size.width / zoom)},${Math.round(size.height / zoom) + 90}`, '--window-position=0,0'] }) });
+    return { browser: { close: () => context.close() }, context, engine: 'chromium (saved profile)' };
+  }
+  let browser, engine; const mobileEmulation = !!size.touch;
+  if (size.engine === 'webkit') {
+    try { browser = await webkit.launch(); engine = 'webkit'; }
+    catch { browser = await launchChromium(); engine = 'chromium (WebKit not installed, mobile emulation)'; }
+  } else { browser = await launchChromium(); engine = 'chromium'; }
+  const context = await browser.newContext({ locale: 'en-GB', viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch, isMobile: mobileEmulation });
+  return { browser, context, engine };
+}
+
+// Wait for a page to be usable: load, network calm (short cap), DOM quiet, and on first load some real content (single-page apps show a splash first).
+export async function settle(pg, { first = false, maxMs = 8000 } = {}) {
+  const t0 = Date.now();
+  await pg.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+  await pg.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+  await pg.evaluate(() => new Promise(res => { let t = setTimeout(res, 350); const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => { mo.disconnect(); res(); }, 350); }); mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); setTimeout(() => { mo.disconnect(); res(); }, 3000); })).catch(() => {});
+  if (first) while (Date.now() - t0 < Math.max(maxMs, 10000)) {
+    const n = await pg.evaluate(() => ({ items: document.querySelectorAll('a[href],button,input,select').length, text: (document.body?.innerText || '').trim().length })).catch(() => ({ items: 0, text: 0 }));
+    if (n.items >= 3 && n.text > 80) break;
+    await pg.waitForTimeout(500);
+  }
+}
+
+// Run inside the page. Numbers every visible interactive element and reports layout facts.
+export function pageSnapshot(opts = {}) {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const start = opts.start || 0, ox = opts.ox || 0, oy = opts.oy || 0, MVW = opts.vw || vw, MVH = opts.vh || vh;   // iframes: numbering continues, positions are shifted into the main window
+  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[onclick],[tabindex]:not([tabindex="-1"])';
+  const visible = el => {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0';
+  };
+  const deepAll = (root, selector) => { const out = [...root.querySelectorAll(selector)]; for (const el of root.querySelectorAll('*')) if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector)); return out; };
+  const nameOf = el => {
+    const aria = el.getAttribute('aria-label'); if (aria) return aria.trim();
+    const root = el.getRootNode();
+    if (el.id && root.querySelector) { const l = root.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) return l.innerText.trim(); }
+    const wrap = el.closest('label'); if (wrap && el.tagName !== 'BUTTON') return wrap.innerText.trim();
+    return (el.innerText || el.value || el.placeholder || el.title || '').trim().replace(/\s+/g, ' ');
+  };
+  let els = deepAll(document, sel).filter(visible);
+  // Clickable things without a role (cards, custom buttons): outermost element showing a pointer cursor.
+  const have = new Set(els);
+  const pointers = deepAll(document, 'div,span,li,img,svg,td,section,article').slice(0, 3000).filter(el => !have.has(el) && !el.closest(sel) && visible(el) && getComputedStyle(el).cursor === 'pointer' && (!el.parentElement || getComputedStyle(el.parentElement).cursor !== 'pointer')).slice(0, 80);
+  els = els.concat(pointers);
+  let n = start;
+  const items = els.map(el => {
+    el.setAttribute('data-sw', String(++n));
+    const r = el.getBoundingClientRect();
+    const lab = (el.type === 'checkbox' || el.type === 'radio') ? (el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))) : null;
+    const tr = lab ? lab.getBoundingClientRect() : r;
+    const inView = r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw;
+    let covered = false;
+    if (inView) { try { const top = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); covered = !!top && !(top === el || el.contains(top) || top.contains(el)); } catch {} }
+    return {
+      id: n, tag: el.tagName.toLowerCase(), target: { w: Math.round(tr.width), h: Math.round(tr.height) }, type: el.getAttribute('type') || '',
+      role: el.getAttribute('role') || '', name: nameOf(el).slice(0, 120),
+      near: [...(el.parentElement?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').slice(0, 40),
+      hasName: /[\p{L}\p{N}]/u.test(nameOf(el)), placeholder: el.getAttribute('placeholder') || '',
+      value: (el.value ?? '').toString().slice(0, 60),
+      box: { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) },
+      inView: inView && r.top + oy >= 0 && r.left + ox >= 0 && r.bottom + oy <= MVH && r.right + ox <= MVW, covered,
+      belowFold: r.top + oy >= MVH, offRight: r.right + ox > MVW + 1,
+      primary: /(^|\s)(primary|d-btn--primary)(\s|$)/.test(el.className || '') || el.getAttribute('type') === 'submit',
+      clipped: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible',
+    };
+  });
+  const clippedText = [...document.querySelectorAll('body *')].filter(el => {
+    if (!el.childNodes.length || !visible(el)) return false;
+    const hasText = [...el.childNodes].some(c => c.nodeType === 3 && c.textContent.trim());
+    if (!hasText) return false;
+    const cs = getComputedStyle(el);
+    return el.scrollWidth > el.clientWidth + 1 && (cs.overflow !== 'visible' || cs.textOverflow === 'ellipsis') && !el.title;
+  }).map(el => (el.innerText || '').trim().slice(0, 60));
+  const overlays = [...document.querySelectorAll('[role=dialog],.modal,[aria-modal=true]')].filter(visible)
+    .map(el => { const r = el.getBoundingClientRect(); return { text: (el.innerText || '').trim().slice(0, 40), top: Math.round(r.top), bottom: Math.round(r.bottom), taller: r.height > vh }; });
+  // Text that is inside the window right now: what the screenshot shows.
+  const parts = []; let lastParent = null;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const t = node.textContent.trim(); if (!t) continue;
+    const pe = node.parentElement; if (!pe || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(pe.tagName)) continue;
+    const rg = document.createRange(); rg.selectNodeContents(node); const rr = rg.getBoundingClientRect();
+    if (rr.width === 0 || rr.height === 0 || rr.bottom < 0 || rr.top > vh || rr.right < 0 || rr.left > vw) continue;
+    const cs = getComputedStyle(pe); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    parts.push((lastParent && lastParent !== pe ? '\n' : ' ') + t); lastParent = pe;
+  }
+  return {
+    viewport: { w: vw, h: vh }, scrollY: Math.round(window.scrollY),
+    scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight,
+    hScroll: document.documentElement.scrollWidth > vw + 1,
+    innerScrollers: [...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && visible(e)).length,
+    items, clippedText, overlays,
+    text: document.body.innerText.replace(/\n{3,}/g, '\n\n').slice(0, 6000),
+    viewText: parts.join('').replace(/[ \t]+\n/g, '\n').trim().slice(0, 3000),
+  };
+}
+
+// Code checks only. Findings are facts about the page, not opinions.
+export function layoutFlags(snap, size) {
+  const flags = [];
+  const add = (kind, detail, box) => flags.push({ kind, detail, ...(box ? { box } : {}) });
+  if (snap.hScroll) add('horizontal-scroll', `page is ${snap.scrollW}px wide in a ${snap.viewport.w}px window`);
+  else if (snap.innerScrollers) add('inner-horizontal-scroll', `${snap.innerScrollers} area(s) scroll sideways inside the page`);
+  for (const it of snap.items) {
+    if (it.offRight) add('control-off-screen-right', `"${it.name || it.tag}" extends past the right edge`, it.box);
+    if (it.primary && it.belowFold) add('primary-below-fold', `"${it.name}" starts at y=${it.box.y}, window is ${snap.viewport.h}px tall`, it.box);
+    if (!it.hasName) add('control-without-name', `${it.tag} "${it.name}" at (${it.box.x},${it.box.y}) has no text name (icon only or empty)`, it.box);
+    if (size.touch && (it.target.w < 24 || it.target.h < 24)) add('small-touch-target', `"${it.name}" is ${it.target.w}x${it.target.h}px`, it.box);
+  }
+  for (const t of new Set(snap.clippedText)) add('clipped-text', `"${t}" is cut off with no tooltip`);
+  for (const o of snap.overlays) if (o.taller) add('dialog-taller-than-window', `dialog "${o.text}" is taller than the ${snap.viewport.h}px window`);
+  return flags;
+}
+
+// The page and every visible iframe (cookie and consent managers, embedded forms) as one list of controls.
+// Control ids continue across frames; each item says which frame it is in (0 = the page itself).
+export async function snapshotAll(page) {
+  const main = await page.evaluate(pageSnapshot, {});
+  main.frames = [page.mainFrame()];
+  for (const fr of page.frames()) {
+    if (fr === page.mainFrame()) continue;
+    let box; try { box = await (await fr.frameElement()).boundingBox(); } catch { continue; }
+    if (!box || box.width < 30 || box.height < 30 || box.x > main.viewport.w || box.y > main.viewport.h || box.x + box.width < 0 || box.y + box.height < 0) continue;
+    let sub; try { sub = await fr.evaluate(pageSnapshot, { start: main.items.length, ox: box.x, oy: box.y, vw: main.viewport.w, vh: main.viewport.h }); } catch { continue; }
+    if (!sub.items.length && !sub.viewText) continue;
+    main.frames.push(fr); const idx = main.frames.length - 1;
+    for (const i of sub.items) i.frame = idx;
+    main.items = main.items.concat(sub.items);
+    main.viewText = (main.viewText + '\n' + sub.viewText).trim(); main.text = (main.text + '\n' + sub.text).slice(0, 6000);
+  }
+  for (const i of main.items) i.frame = i.frame || 0;
+  return main;
+}

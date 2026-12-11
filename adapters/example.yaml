@@ -1,0 +1,10 @@
+# Copy this file, rename it, and describe your app. The wizard builds one for you from the link.
+adapter:
+  id: my-app
+  start: { base: "https://app.example.com", url: "/" }
+  # browser:                       # only if the app needs a sign-in or shows a human check
+  #   profile: "~/.synthetic-user-inspection/profiles/my-app"
+  #   headless: false              # a person signs in or passes the check once (sw login), never the tool
+  safety:
+    allowedHosts: ["app.example.com"]        # ["*"] lets the person follow links to other sites (read-only)
+    blockedClickNames: ["^delete", "^remove", "^buy", "^pay", "^send", "sign out", "log out"]   # regexes on control names

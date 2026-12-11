@@ -1,0 +1,53 @@
+// sw build ANSWERS.yaml [--out DIR]: turns the wizard answers into the files a test run needs.
+import fs from 'node:fs';
+import path from 'node:path';
+import YAML from 'yaml';
+import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds } from './wizard-lib.mjs';
+import { SUI_HOME } from './env.mjs';
+
+const file = process.argv[2]; if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR]'); process.exit(2); }
+const oi = process.argv.indexOf('--out');
+const raw = readAnswers(file), a = resolve(raw);
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-+$/, '') || 'test';
+const u = new URL(a.link.url);
+const dir = path.resolve(oi > -1 ? process.argv[oi + 1] : path.join(SUI_HOME, 'tests', `${slug(u.hostname)}-${slug(a.flow.goal).slice(0, 24)}`));
+fs.mkdirSync(dir, { recursive: true });
+const write = (n, o) => fs.writeFileSync(path.join(dir, n), YAML.stringify(o, { lineWidth: 0 }));
+const scan = raw.link?.scan || {};
+const zoom = Number(String(a.environment.zoom || '100%').replace('%', '')) / 100 || 1;
+const checks = a.review.checks || ['sizes', 'copy', 'walkthrough'];
+const trim = x => x.replace(/-+$/, '');
+const pid = trim(slug(raw.who?.saved_persona || a.who.role).slice(0, 30));
+
+write('persona.yaml', { persona: {
+  id: pid, role: a.who.role,
+  context: { situation: `${a.context.why}; time: ${a.context.time}${a.context.other ? '; ' + a.context.other : ''}`, familiarity: `${a.who.frequency}; ${a.who.experience}`, zoom },
+  knowledge: { known: a.knows.known || [], confused: a.knows.wrong_ideas || {}, unknown: a.knows.unknown || [] },
+  tendencies: { reading: a.who.reading, risk: (a.who.avoids || []).join('; '), patience: a.who.patience },
+  limits: { dead_ends: patienceToDeadEnds(a.who.patience) }, examples: [],
+  evidence: { unknown: '[ASSUMPTION] from the wizard', tendencies: '[ASSUMPTION] from the wizard' },
+} });
+
+const startUrl = /^https?:/.test(a.flow.start || '') ? a.flow.start : a.link.url;
+const sc = a.flow.done_when === NO_CHECK || !a.flow.done_value ? undefined : /address/i.test(a.flow.done_when) ? { urlIncludes: a.flow.done_value } : { textIncludes: a.flow.done_value };
+write('task.yaml', { task: { id: slug(a.flow.goal).slice(0, 30), goal: a.flow.goal, start: { url: new URL(startUrl).pathname + new URL(startUrl).search }, ...(sc ? { success_check: sc } : {}), budget: { max_steps: 25, max_backtracks: 4 } } });
+
+const profile = (scan.signInNeeded || scan.humanCheck) ? { browser: { profile: `~/.synthetic-user-inspection/profiles/${slug(u.hostname)}`, headless: false } } : {};
+write('adapter.yaml', { adapter: { id: slug(u.hostname), start: { base: u.origin, url: u.pathname + u.search }, ...profile,
+  safety: { allowedHosts: scan.suggestedHosts || [u.hostname], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
+fs.writeFileSync(path.join(dir, 'screens.json'), JSON.stringify([{ id: 'start', url: u.pathname + u.search }], null, 1));
+const sizes = a.environment.sizes;
+write('test.yaml', { test: { adapter: 'adapter.yaml', task: 'task.yaml', personas: ['persona.yaml'], runs: checks.includes('walkthrough') ? Number(a.review.runs) : 0, sizes,
+  sweep_sizes: sizes, zoom: [zoom], extra_screens: 'screens.json', max_sweep_screens: 3, checks, base: u.origin } });
+fs.writeFileSync(path.join(dir, 'answers.yaml'), YAML.stringify(raw));
+
+let saved = null;
+if (String(a.review.save_persona) === 'yes') {
+  fs.mkdirSync(PERSONA_DIR, { recursive: true });
+  const id = trim(slug(raw.who?.saved_persona || a.who.role).slice(0, 30));
+  fs.writeFileSync(path.join(PERSONA_DIR, id + '.yaml'), YAML.stringify({ who: { role: a.who.role, frequency: a.who.frequency, experience: a.who.experience, reading: a.who.reading, patience: a.who.patience, avoids: a.who.avoids }, known: a.knows.known || [] }));
+  saved = id;
+}
+const nRuns = checks.includes('walkthrough') ? Number(a.review.runs) * sizes.length : 0;
+console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, sizes, saved_person: saved,
+  run_with: `sw batch --test ${path.join(dir, 'test.yaml')} --out <run folder>`, note: nRuns ? `${nRuns} walkthrough runs (${a.review.runs} per size), then the size check` : 'size check only' }, null, 2));

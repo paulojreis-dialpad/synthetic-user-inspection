@@ -1,0 +1,22 @@
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;color:#1b1b1b;background:#f4f6f8}
+header{background:#0b3d91;color:#fff;padding:12px 24px;display:flex;gap:24px;align-items:center}
+header a{color:#fff;text-decoration:none}header .brand{font-weight:700;font-size:20px}
+.promo{height:380px;background:linear-gradient(#cfe3ff,#eaf2ff);display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:24px}
+.card{background:#fff;border-radius:8px;padding:24px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px}
+label{display:block;font-size:13px;color:#444;margin-bottom:4px}
+input,select{height:44px;padding:0 10px;border:1px solid #999;border-radius:6px;font-size:16px;min-width:160px}
+.swap{width:44px;height:44px;border:1px solid #999;border-radius:6px;background:#fff;font-size:18px}
+.primary{height:48px;padding:0 28px;border:0;border-radius:6px;background:#0b3d91;color:#fff;font-size:17px;font-weight:600;cursor:pointer}
+.seg button{height:40px;padding:0 14px;border:1px solid #999;background:#fff;cursor:pointer}.seg button.on{background:#0b3d91;color:#fff}
+.err{background:#fde8e8;border:1px solid #c33;color:#7a1010;padding:12px;border-radius:6px;margin-bottom:16px}
+.filters{display:flex;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+.tbl{min-width:1100px;border-collapse:collapse;width:100%;background:#fff}
+.tbl th,.tbl td{padding:12px;border-bottom:1px solid #ddd;text-align:left;white-space:nowrap}
+.airline{display:inline-block;width:110px;overflow:hidden;text-overflow:ellipsis}
+.scroller{overflow-x:auto}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-start;justify-content:center;padding-top:16px}
+.overlay.open{display:flex}
+.modal{background:#fff;border-radius:8px;width:min(560px,92vw);padding:24px;height:900px}
+.modal .actions{position:absolute;margin-top:760px}
