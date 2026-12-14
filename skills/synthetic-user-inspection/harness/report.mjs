@@ -17,6 +17,7 @@ const noModel = args.includes('--no-model') || reuse;
 const pi = args.indexOf('--provider');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const readYaml = f => { try { return YAML.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const short = r => { r = String(r); const c = r.split(/[,;(]| - /)[0].trim(); return c.length > 45 ? c.slice(0, 45).replace(/\s+\S*$/, '') + '…' : c; };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const test = readYaml(path.join(runDir, 'inputs/test.yaml'))?.test || {};
@@ -88,21 +89,21 @@ const sheet = screens.map((sc, si) => {
   const cells = grid.filter(c => c.screen === sc && !c.error).sort((a, b) => order_.indexOf(a.size) - order_.indexOf(b.size));
   const errs = grid.filter(c => c.screen === sc && c.error);
   return `<section class="screen"><h3>${esc(sc)}</h3><div class="row">${cells.map((c, k) => { const id = `${si}-${k}`; const nflags = new Set((c.flags || []).map(f => f.kind)).size; const lab = `${sc} at ${presets.presets[c.size]?.label || c.size}`;
-    return `<figure id="f-${id}"><a class="open" href="#lb-${id}" aria-label="Enlarge: ${esc(lab)}">${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot thumb', 'Screenshot: ' + lab)}</a><figcaption>${esc(presets.presets[c.size]?.label || c.size)} <span class="dim">${c.viewport.w}x${c.viewport.h}${c.zoom && c.zoom !== 1 ? ', zoom ' + c.zoom : ''}</span><br>${nflags ? `<span class="warn">${nflags} kind${nflags > 1 ? 's' : ''} of flag</span>` : '<span class="ok">no flags</span>'}</figcaption></figure><div class="lb" id="lb-${id}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#f-${id}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#f-${id}">Close</a>${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot big', 'Screenshot: ' + lab)}</div></div>`; }).join('')}</div>${errs.length ? `<p class="dim">Could not load at: ${errs.map(e => esc(e.size)).join(', ')}.</p>` : ''}</section>`;
+    return `<figure id="f-${id}"><a class="open" href="#lb-${id}" aria-label="Enlarge: ${esc(lab)}">${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot thumb', 'Screenshot: ' + lab)}</a><figcaption>${esc(presets.presets[c.size]?.label || c.size)} <span class="dim">${c.viewport.w}x${c.viewport.h}${c.zoom && c.zoom !== 1 ? ', zoom ' + c.zoom : ''}</span><br>${nflags ? `<span class="warn">${nflags} kind${nflags > 1 ? 's' : ''} of flag</span>` : '<span class="ok">no flags</span>'}</figcaption></figure><div class="lb" id="lb-${id}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#f-${id}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#f-${id}">Close</a><p class="cap">${esc(lab)}</p>${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot big', 'Screenshot: ' + lab)}</div></div>`; }).join('')}</div>${errs.length ? `<p class="dim">Could not load at: ${errs.map(e => esc(e.size)).join(', ')}.</p>` : ''}</section>`;
 }).join('');
 
 const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const vp = c.viewport || grid.find(g => g.shot === (c.shot || '').replace('sweep/', ''))?.viewport; const total = totalRuns;
   const lab = `Screenshot for issue ${n + 1}: ${i.title}`;
   const sh = c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot', lab) : '';
-  const big = c.shot ? `<div class="lb" id="ib-${n}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#issue-${n}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#issue-${n}">Close</a>${shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot big', lab)}</div></div>` : '';
+  const big = c.shot ? `<div class="lb" id="ib-${n}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#issue-${n}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#issue-${n}">Close</a><p class="cap">Issue ${n + 1}: ${esc(i.title)}</p>${shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot big', lab)}</div></div>` : '';
   return `<article class="issue r${i.rank}" id="issue-${n}"><div class="num" aria-hidden="true">${n + 1}</div><div class="body">
   <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}</p>
   <h3>${esc(i.title)}</h3>
-  <p class="counts dim">${[i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} people: ${i.personas.map(esc).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ') : ''].filter(Boolean).join(' &middot; ')}</p>
+  <p class="counts dim">${[i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} people: ${i.personas.map(x => esc(short(people.find(p => p.id === x)?.role || x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ') : ''].filter(Boolean).join(' &middot; ')}</p>
   <p class="what">${esc(i.what)}</p>
   ${i.noShot ? `<p class="dim">No saved screenshot clearly shows this (${esc(i.noShot)}).</p>` : ''}${sh ? `<a class="open shot-link" style="--ar:${((vp?.w || 4) / (vp?.h || 3)).toFixed(4)}" href="#ib-${n}" aria-label="Enlarge: ${esc(lab)}">${sh}</a>` : ''}
   <div class="notes"><p><b>Why it might matter.</b> ${esc(i.why)}</p>
-  ${(i.alternative_explanations || []).length ? `<p><b>Other explanations.</b></p><ul>${i.alternative_explanations.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}</div>
+  ${(i.alternative_explanations || []).length ? `<details class="alt"><summary>Other explanations (${i.alternative_explanations.length})</summary><ul>${i.alternative_explanations.map(a => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}</div>
   <p class="check"><b>Check with people.</b> ${esc(i.question_for_people)}</p></div>${big}</article>`; }).join('');
 
 const runsTable = results.length ? `<div class="scroll"><table><thead><tr><th>Person</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr></thead><tbody>${results.map(r => `<tr><td>${esc(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="dim">No walkthrough runs in this report.</p>';
@@ -121,7 +122,7 @@ const addClear = d => { const k = `${d.kind}: ${d.label}`; clears.set(k, (clears
 for (const c of grid) (c.dismissed || []).forEach(addClear);
 for (const r of results) for (const st of readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), [])) (st.dismissed || []).forEach(addClear);
 const clearsHtml = clears.size ? '<ul>' + [...clears.entries()].map(([k, n]) => `<li>${esc(k)}, clicked ${n} time${n > 1 ? 's' : ''}</li>`).join('') + '</ul><p class="dim">Cookie banners get "reject" or "necessary only" where offered, otherwise "accept". These were cleared automatically so they would not block the checks; a banner that covers the page is a design question in its own right.</p>' : '<p class="dim">None.</p>';
-const onePerson = persona => `<p><b>${esc(persona.role)}</b><br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}.</p><p class="dim">Everything about this person is the test author's assumption, not data about real people.</p>`;
+const onePerson = persona => `<p><b>${esc(persona.role)}</b><br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}.</p>${people.length > 1 ? '' : '<p class="dim">Everything about this person is the test author\'s assumption, not data about real people.</p>'}`;
 const personaHtml = people.length ? people.map(onePerson).join('<hr>') + '<p class="dim">Everything about these people is the test author\'s assumption, not data about real users.</p>' : '<p class="dim">No persona (size and wording checks only).</p>';
 
 // Lint: a screenshot that is almost blank (a loading splash, an empty page) is flagged, whatever picked it.
@@ -157,27 +158,28 @@ a{color:inherit}
 .banner.alert{background:var(--light-red);border-color:var(--dark-red)}
 .cant{background:var(--white);border:1px solid var(--tan);border-radius:12px;padding:12px 16px}
 nav.jump{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
-nav.jump a{text-decoration:none;border:1px solid var(--dark-tan);border-radius:8px;padding:4px 12px;background:var(--white)}nav.jump a:hover{border-color:var(--deep-blue)}
+nav.jump a{text-decoration:none;border:1px solid var(--ultra-dark);border-radius:8px;padding:4px 12px;background:var(--white)}nav.jump a:hover{border-color:var(--deep-blue)}
 section.part{margin-top:48px}section.part>.lead{margin:0 0 16px;max-width:75ch}
 .part>h2{padding-top:16px;border-top:1px solid var(--dark-tan)}
 .issues{display:grid;gap:16px}
-.issue{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:16px;background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:20px 24px;box-shadow:0 1px 2px rgba(16,2,44,.06)}
+.issue{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:16px;background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:20px 24px}
 .num{width:40px;height:40px;display:grid;place-items:center;font-size:20px;font-weight:600;border-radius:8px;border:2px solid var(--deep-blue)}.r0 .num{background:var(--dark-red);border-color:var(--dark-red);color:var(--white)}.r1 .num{background:var(--deep-blue);color:var(--light-tan)}.r2 .num{background:var(--ulp);border-color:var(--dark-purple)}.r3 .num{background:var(--white);border:2px dashed var(--ultra-dark)}
-.body{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);column-gap:24px;align-content:start}
+.body{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);column-gap:24px;align-content:start}
 .body>*{grid-column:1}.body>.shot-link{grid-column:2;grid-row:1/span 5;align-self:start}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.counts{font-size:12px;margin:0 0 8px}.what{font-size:16px;font-weight:600}
 .tag{display:inline-block;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--dark-tan);border-radius:8px;padding:0 8px;background:var(--tan)}
 .tag.t0{background:var(--light-red);border-color:var(--dark-red);color:var(--dark-red)}.tag.t1{background:var(--yellow);border-color:var(--dark-yellow);color:var(--deep-blue)}.tag.t2{background:var(--ulp);border-color:var(--dark-purple);color:var(--deep-blue)}.tag.t3{background:var(--tan);color:var(--deep-blue)}
 .notes{margin-top:8px}.notes p{max-width:75ch}
-.check{background:var(--light-tan);border:1px solid var(--tan);border-radius:8px;padding:8px 12px;margin:8px 0 0;max-width:75ch}
+.check{border-left:4px solid var(--purple);padding:4px 0 4px 12px;margin:12px 0 0;max-width:75ch}
+.cant,.banner,.lead,details p,details ul{max-width:75ch}details.alt{background:none;border:0;border-top:1px solid var(--tan);border-radius:0;padding:0;margin:8px 0;max-width:75ch}details.alt summary{font-size:16px;padding:8px 0}details.alt[open]>summary{border-bottom:0;margin-bottom:0}
 .shot{position:relative;aspect-ratio:var(--ar);background-size:100% 100%;background-repeat:no-repeat;border:1px solid var(--dark-tan);border-radius:8px;background-color:var(--white);print-color-adjust:exact;-webkit-print-color-adjust:exact}
-.issue-shot{width:100%}a.open.shot-link{width:min(100%,calc(320px*var(--ar)))}
+.issue-shot{width:100%}a.open.shot-link{width:min(100%,calc(380px*var(--ar)))}
 a.open{display:block;width:fit-content;max-width:100%;text-decoration:none;border-radius:8px;cursor:zoom-in}a.open:hover .shot{border-color:var(--deep-blue)}
 .box{position:absolute;border:2px solid var(--dark-red);background:rgba(147,23,58,.12);border-radius:2px;box-shadow:0 0 0 1px var(--white)}
 .screen{background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:16px;margin:0 0 16px}.screen h3{font-size:16px}
 .row{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 12px;align-items:flex-start}figure{margin:0;flex:none}figcaption{font-size:12px;margin-top:8px}.thumb{height:176px}
 .lb{display:none;position:fixed;inset:0;background:rgba(16,2,44,.88);z-index:9;align-items:center;justify-content:center}.lb:target{display:flex}
-.lb-bg{position:absolute;inset:0;cursor:zoom-out}.lb-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;max-width:94vw}
+.cap{color:var(--white);margin:0;align-self:flex-start;font-weight:600}.lb-bg{position:absolute;inset:0;cursor:zoom-out}.lb-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;max-width:94vw}
 .close{background:var(--light-tan);color:var(--deep-blue);font-weight:600;font-size:16px;text-decoration:none;border-radius:8px;padding:8px 16px;align-self:flex-end}
 .lb :focus-visible{outline-color:var(--ulp)}.big{width:min(94vw,calc(80vh*var(--ar)),1400px)}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--tan);padding:8px 12px;text-align:left;font-size:16px;vertical-align:top}th{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
@@ -188,7 +190,7 @@ ul{margin:0 0 8px;padding-left:20px}hr{border:0;border-top:1px solid var(--tan);
 @media (max-width:640px){main{padding:24px 16px 64px}h1{font-size:24px}.issue{grid-template-columns:minmax(0,1fr);gap:8px;padding:16px}.num{display:block;width:auto;height:auto;justify-self:start;padding:0 8px;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em}.num::before{content:'Issue '}
  .people thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.people,.people tbody,.people tr,.people td,.people tbody th{display:block}.people tbody th{border-bottom:0;padding-bottom:0}.people td{border-bottom:0;padding-top:4px;padding-bottom:4px}.people td::before{content:attr(data-label) ': ';font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.people tr{border-bottom:1px solid var(--tan);padding:8px 0}.people tr:last-child{border-bottom:0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media print{body{background:#fff}main{max-width:none;padding:0}.lb,nav.jump,.close{display:none!important}.issue,.screen,figure{break-inside:avoid}.row{flex-wrap:wrap;overflow:visible}.issue{box-shadow:none}a.open{cursor:auto}}
+@page{margin:14mm}@media print{body{background:#fff}main{max-width:none;padding:0}.top{margin-bottom:16px}section.part{margin-top:24px}.lb,nav.jump,.close{display:none!important}.issue,.screen,figure{break-inside:avoid}.row{flex-wrap:wrap;overflow:visible}a.open{cursor:auto}}
 </style></head><body><main>
 <header class="top"><p class="eyebrow">Hypotheses for a designer</p><h1>Synthetic user inspection</h1><div class="sub">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
 <div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by a simulated person and automatic checks, with no real people involved.</div>
@@ -196,7 +198,7 @@ ${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real peo
 <nav class="jump" aria-label="Sections"><a href="#issues">Issues</a>${results.length ? '<a href="#people">Who got through</a>' : ''}<a href="#screens">Screens by size</a><a href="#appendix">Appendix</a></nav></header>
 <section class="part" id="issues"><h2>Issues, most important first</h2><p class="lead dim">Order: ${['stops the task', 'repeated across runs or sizes', 'causes confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.${summary ? ' ' + summary : ''}</p>
 <div class="issues">${issueHtml || '<p>No issues were found by these checks. That does not mean there are none.</p>'}</div></section>
-${results.length ? `<section class="part" id="people"><h2>Who got through</h2><p class="lead dim">Outcome of each simulated walkthrough, by person and window size. A count of runs, not a rate.</p>${peopleTable}</section>` : ''}
+${results.length ? `<section class="part" id="people"><h2>Who got through</h2><p class="lead dim">Outcome of each simulated walkthrough, by person and window size, with the number of steps taken in brackets. "Claimed done" means the simulated person said it had finished; it does not mean it had. A count of runs, not a rate.</p>${peopleTable}</section>` : ''}
 <section class="part" id="screens"><h2>Screens by size</h2><p class="lead dim">Red boxes mark what the checks flagged. Select a screen to enlarge it.</p>${sheet || '<p class="dim">No screens captured.</p>'}</section>
 <section class="part" id="appendix"><h2>Appendix</h2><details open><summary>The person</summary>${personaHtml}</details>
 <details><summary>Runs</summary>${runsTable}<p class="dim">${firstRun ? `Model command: ${esc(firstRun.provider)}${firstRun.model ? ', model ' + esc(firstRun.model) : ''}. ` : ''}${cost ? `Cost about $${cost.toFixed(2)} of plan usage. ` : ''}${provider ? `Merging and wording review: ${esc(provider)}.` : ''}</p></details>
