@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { findCommand } from './env.mjs';
-import { pickProvider, modelFor } from './providers.mjs';
+import { pickProvider, modelFor, ask } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
 import { presets, isPrivateHost } from './lib.mjs';
@@ -51,6 +51,23 @@ if (!usedModel) issues = fromFlagsOnly(candidates);
 const totalRuns = results.length;
 order(issues, totalRuns);
 const nPeople = new Set(results.map(r => r.pid)).size;
+// 2b. Does the chosen screenshot actually show the issue? Look at the issue's screenshots together and keep the one that does; show none if none does.
+const SHOT_SCHEMA = { type: 'object', additionalProperties: false, properties: { best: { type: 'integer' }, reason: { type: 'string' } }, required: ['best', 'reason'] };
+if (provider && usedModel) {
+  for (const i of issues) {
+    const cands = [i.shotCandidate, ...(i.evidenceCandidates || [])].filter(c => c?.shot && fs.existsSync(path.join(runDir, c.shot)));
+    const uniq = [...new Map(cands.map(c => [c.shot, c])).values()].slice(0, 5);
+    if (!uniq.length) continue;
+    try {
+      const r = await ask({ provider, model: modelFor(provider, test.model, 'review'), cwd: runDir, schema: SHOT_SCHEMA, images: uniq.map(c => c.shot),
+        system: 'You check that a screenshot shown in a design report really illustrates the finding it sits under.',
+        prompt: `Finding: "${i.title}". ${i.what}\n\nThe ${uniq.length} attached screenshots are numbered 1 to ${uniq.length} in the order given. Which ONE shows this finding best, so that a designer looking only at it would see what the text describes? Answer 0 if none of them shows it (for example a loading splash, a blank or unrelated screen, or a screen where the thing described is not visible). Do not choose a screenshot just because it is the nearest.` });
+      const b = Number(r.data.best);
+      if (b >= 1 && b <= uniq.length) i.shotCandidate = uniq[b - 1];
+      else { i.shotCandidate = { id: 'none' }; i.noShot = r.data.reason; }
+    } catch (e) { problems.push(`Checking the screenshot for "${i.title}" failed (${e.message}); the first one is shown unchecked.`); }
+  }
+}
 fs.writeFileSync(path.join(runDir, 'issues.json'), JSON.stringify({ issues: issues.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped }, null, 1));
 
 // 3. render
@@ -72,7 +89,7 @@ const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const 
   <h3>${esc(i.title)}</h3>
   <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.runsWith && total ? ` <span class="dim">${i.runsWith} of ${total} runs</span>` : ''}${nPeople > 1 && i.personas?.length ? ` <span class="dim">${i.personas.length} of ${nPeople} people: ${i.personas.map(esc).join(', ')}</span>` : ''}${i.sizes.length ? ` <span class="dim">${i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ')}</span>` : ''}</p>
   <p>${esc(i.what)}</p>
-  ${c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot') : ''}
+  ${i.noShot ? `<p class="dim">No saved screenshot clearly shows this (${esc(i.noShot)}).</p>` : ''}${c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot') : ''}
   <p><b>Why it might matter.</b> ${esc(i.why)}</p>
   ${(i.alternative_explanations || []).length ? `<p><b>Other explanations.</b> ${(i.alternative_explanations).map(esc).join(' ')}</p>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}
   <p class="check"><b>Check with people.</b> ${esc(i.question_for_people)}</p></div></article>`; }).join('');

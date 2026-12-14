@@ -105,7 +105,7 @@ async function showToPerson() {
 }
 { const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 
-const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
+const log = []; const memory = []; let notes = ''; let prevItems = 0, entry0note = null; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value + '|' + (i.state || '')).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
 const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await page.title().catch(() => '') + ' ' + await page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '').catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -126,11 +126,17 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   if (adapter.hide?.length) await page.addStyleTag({ content: adapter.hide.map(s => `${s}{visibility:hidden!important}`).join('') }).catch(() => {});
   const dismissed = await dismissOverlays(page).catch(() => []);   // cookie banners, promos, sign-in prompts: cleared before the person looks
   if (dismissed.length) await settle(page);
-  const snap = await snapshotAll(page);
+  // Do not photograph a loading splash: wait (up to 15 s) until the app shows something to use. Also after a step that sent the page back to a near-empty screen.
+  let snap = await snapshotAll(page);
+  if (step === 1 || (prevItems >= 10 && snap.items.length < 3)) {
+    for (let k = 0; k < 15 && snap.items.length < 3 && snap.viewText.length < 200; k++) { await page.waitForTimeout(1000); snap = await snapshotAll(page); }
+    if (snap.items.length < 3 && snap.viewText.length < 200) entry0note = 'the page still showed almost nothing after 15 seconds (a loading screen?)';
+  }
+  prevItems = snap.items.length;
   const hash = stateHash(snap);
   const shot = `steps/${String(step).padStart(2, '0')}.png`;
   await page.screenshot({ path: path.join(out, shot) });
-  const entry = { step, url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
+  const entry = { step, ...(entry0note ? { loading_note: entry0note } : {}), url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
 
   let p;
   try {
