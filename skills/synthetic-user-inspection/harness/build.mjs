@@ -25,7 +25,7 @@ write('persona.yaml', { persona: {
   knowledge: { known: a.knows.known || [], confused: a.knows.wrong_ideas || {}, unknown: a.knows.unknown || [] },
   tendencies: { reading: a.who.reading, risk: (a.who.avoids || []).join('; '), patience: a.who.patience },
   limits: { dead_ends: patienceToDeadEnds(a.who.patience) }, examples: [],
-  evidence: { unknown: '[ASSUMPTION] from the wizard', tendencies: '[ASSUMPTION] from the wizard' },
+  evidence: a._persona?.evidence ? { source: a._persona.evidence, studies: a._persona.sources || [], unknown: '[ASSUMPTION] the terms were chosen in the wizard' + (a._persona.unknown_hints?.length ? ' (offered from the research: ' + a._persona.unknown_hints.join('; ') + ')' : ''), tendencies: a._persona.evidence } : { unknown: '[ASSUMPTION] from the wizard', tendencies: '[ASSUMPTION] from the wizard' },
 } });
 
 const startUrl = /^https?:/.test(a.flow.start || '') ? a.flow.start : a.link.url;

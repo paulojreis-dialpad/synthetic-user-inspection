@@ -35,7 +35,7 @@ const goal = get('flow', 'goal'); if (goal) {
   if (names.length) add('flow', 'goal', `it names on-screen labels (${names.slice(0, 3).map(n => `"${n}"`).join(', ')}), which hands the persona the answer`, 'Rewrite the goal without those words, as what the person wants rather than where they click.');
 }
 const unknown = get('knows', 'unknown') || [];
-if (!unknown.length) add('knows', 'unknown', 'no unfamiliar words listed, so copy findings will be weak', 'Offer 3 or 4 candidate terms from the scan and ask which ones this person would not recognise.');
+if (!unknown.length) add('knows', 'unknown', 'no unfamiliar words listed, so copy findings will be weak', 'Offer 3 or 4 candidate terms from the scan and ask which ones this person would not recognise.' + (a._persona?.unknown_hints?.length ? ` This saved person comes from research: also offer the terms people like them often misread or don't know: ${a._persona.unknown_hints.join('; ')}.` : ''));
 const freq = get('who', 'frequency'), exp = get('who', 'experience');
 if ((freq === 'Daily' && exp === 'New to this kind of tool') || (freq === 'First time' && exp === 'Expert')) add('who', 'experience', `"${freq}" and "${exp}" pull in opposite directions`, 'Which is closer to the truth?');
 for (const t of unknown) if (!ack.has('unknown-' + t) && raw.link?.scan?.visibleText && !raw.link.scan.visibleText.toLowerCase().includes(String(t).toLowerCase()) && !raw.link.scan.controlNames?.some(n => n.toLowerCase().includes(String(t).toLowerCase())))

@@ -57,6 +57,10 @@ A walkthrough is a loop owned by code: a persona model sees only a screenshot an
 
 Safety: read-only by default. Blocked click names (sign in, buy, delete, send) stop the person from acting on a site. Links to other sites are followed by default; web pages only, never `file:` or the local network unless the adapter lists that host by name. Adapters can narrow this with `allowedHosts`. Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a headless run opens a visible window and waits for a person.
 
+## Saved people
+
+The wizard can save a person for reuse (`~/.synthetic-user-inspection/personas/<id>.yaml`). A saved person can also be written from research: add `evidence` (what each trait is based on, tagged `[INTERVIEW]`, `[DATA]` or `[ASSUMPTION]`), `sources` (study names) and `unknown_hints` (words people like them often misread). The wizard offers those words first and the report's appendix shows the evidence. Keep personas built from internal research out of this repository.
+
 ## Status
 
 Early (v0.1). Tested end to end on the local fixture in `fixtures/flights/` (a flight-search mock with ten planted defects) and on a few public sites. Not yet tried with real designers on real flows. See `docs/PLAN.md` for the plan and what was verified, and `docs/NOTES.md` for decisions.

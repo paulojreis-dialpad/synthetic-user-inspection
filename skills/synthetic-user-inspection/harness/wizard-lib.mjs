@@ -17,7 +17,7 @@ export function savedPersonas() {
 export function resolve(a) {
   const r = JSON.parse(JSON.stringify(a || {}));
   const sp = r.who?.saved_persona && savedPersonas().find(p => p.id === r.who.saved_persona);
-  if (sp) { r.who = { ...sp.who, ...r.who }; r.knows = { ...r.knows, known: r.knows?.known ?? sp.known }; }
+  if (sp) { r.who = { ...sp.who, ...r.who }; r.knows = { ...r.knows, known: r.knows?.known ?? sp.known }; r._persona = { evidence: sp.evidence, sources: sp.sources, unknown_hints: sp.unknown_hints, note: sp.note }; }
   for (const step of wizard.steps) for (const f of step.fields) {
     if (f.default !== undefined && (r[step.id] ?? {})[f.id] === undefined) { r[step.id] = r[step.id] || {}; r[step.id][f.id] = f.default; }
   }
