@@ -102,7 +102,7 @@ async function showToPerson() {
   await browser.close().catch(() => {});
   visible = true; await start({ profile: dir, headless: false }, url);
 }
-await start(adapter.browser, startUrl);
+{ const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 
 const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');

@@ -18,7 +18,8 @@ const readYaml = f => { try { return YAML.parse(fs.readFileSync(f, 'utf8')); } c
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const test = readYaml(path.join(runDir, 'inputs/test.yaml'))?.test || {};
-const persona = readYaml(path.join(runDir, 'inputs/persona.yaml'))?.persona || null;
+const people = (() => { try { return fs.readdirSync(path.join(runDir, 'inputs')).filter(f => /^persona.*\.ya?ml$/.test(f)).sort().map(f => readYaml(path.join(runDir, 'inputs', f))?.persona).filter(Boolean); } catch { return []; } })();
+const persona = people[0] || null;
 const adapter = readYaml(path.join(runDir, 'inputs/adapter.yaml'))?.adapter || null;
 const checks = test.checks || ['sizes', 'copy', 'walkthrough'];
 const results = readJson(path.join(runDir, 'results.json'), []);
@@ -30,7 +31,7 @@ if (!noModel && (checks.includes('copy') || results.length)) { try { provider = 
 
 // 1. wording review (model, no persona)
 if (provider && checks.includes('copy') && grid.length && !fs.existsSync(path.join(runDir, 'copy.json'))) {
-  try { await copyReview(runDir, { provider, model: modelFor(provider, test.model, 'review'), unknown: persona?.knowledge?.unknown || [] }); }
+  try { await copyReview(runDir, { provider, model: modelFor(provider, test.model, 'review'), unknown: [...new Set(people.flatMap(p => p.knowledge?.unknown || []))] }); }
   catch (e) { problems.push('The wording review failed: ' + e.message); }
 }
 
@@ -48,6 +49,7 @@ if (provider && candidates.length) {
 if (!usedModel) issues = fromFlagsOnly(candidates);
 const totalRuns = results.length;
 order(issues, totalRuns);
+const nPeople = new Set(results.map(r => r.pid)).size;
 fs.writeFileSync(path.join(runDir, 'issues.json'), JSON.stringify({ issues: issues.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped }, null, 1));
 
 // 3. render
@@ -67,7 +69,7 @@ const sheet = screens.map(sc => {
 const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const vp = c.viewport || grid.find(g => g.shot === (c.shot || '').replace('sweep/', ''))?.viewport; const total = totalRuns;
   return `<article class="issue r${i.rank}"><div class="num">${n + 1}</div><div class="body">
   <h3>${esc(i.title)}</h3>
-  <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.runsWith && total ? ` <span class="dim">${i.runsWith} of ${total} runs</span>` : ''}${i.sizes.length ? ` <span class="dim">${i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ')}</span>` : ''}</p>
+  <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.runsWith && total ? ` <span class="dim">${i.runsWith} of ${total} runs</span>` : ''}${nPeople > 1 && i.personas?.length ? ` <span class="dim">${i.personas.length} of ${nPeople} people: ${i.personas.map(esc).join(', ')}</span>` : ''}${i.sizes.length ? ` <span class="dim">${i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ')}</span>` : ''}</p>
   <p>${esc(i.what)}</p>
   ${c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot') : ''}
   <p><b>Why it might matter.</b> ${esc(i.why)}</p>
@@ -88,7 +90,8 @@ const addClear = d => { const k = `${d.kind}: ${d.label}`; clears.set(k, (clears
 for (const c of grid) (c.dismissed || []).forEach(addClear);
 for (const r of results) for (const st of readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), [])) (st.dismissed || []).forEach(addClear);
 const clearsHtml = clears.size ? '<ul>' + [...clears.entries()].map(([k, n]) => `<li>${esc(k)}, clicked ${n} time${n > 1 ? 's' : ''}</li>`).join('') + '</ul><p class="dim">Cookie banners get "reject" or "necessary only" where offered, otherwise "accept". These were cleared automatically so they would not block the checks; a banner that covers the page is a design question in its own right.</p>' : '<p class="dim">None.</p>';
-const personaHtml = persona ? `<p><b>${esc(persona.role)}</b><br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}.</p><p class="dim">Everything about this person is the test author's assumption, not data about real people.</p>` : '<p class="dim">No persona (size and wording checks only).</p>';
+const onePerson = persona => `<p><b>${esc(persona.role)}</b><br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}.</p><p class="dim">Everything about this person is the test author's assumption, not data about real people.</p>`;
+const personaHtml = people.length ? people.map(onePerson).join('<hr>') + '<p class="dim">Everything about these people is the test author\'s assumption, not data about real users.</p>' : '<p class="dim">No persona (size and wording checks only).</p>';
 
 const css = [...images.entries()].map(([rel, v]) => `${v}:url(data:image/png;base64,${fs.readFileSync(path.join(runDir, rel)).toString('base64')})`).join(';');
 const title = esc(adapter?.start?.base || test.base || path.basename(runDir));
@@ -108,6 +111,8 @@ h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 12px;padding-to
 <h1>Synthetic user inspection</h1><div class="dim">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
 <div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by a simulated person and automatic checks, with no real people involved.</div>
 <div class="cant"><b>What this can't tell you.</b> Whether real people are confused, how they feel, or what their real context is, and nothing about anyone unlike the person described. A run that goes smoothly proves little, because the model already knows a lot about products and words. A stumble is a hint worth checking, not a finding.</div>
+${results.length ? `<h2>Who got through</h2><p class="dim">Outcome of each simulated walkthrough, by person and window size. A count of runs, not a rate.</p>${(() => { const ps = [...new Set(results.map(r => r.pid))], sz = [...new Set(results.map(r => r.size))].sort((a, b) => order_.indexOf(a) - order_.indexOf(b)); const lab = { finished: 'finished', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early', error: 'tool error', blocked_by_check: 'human check' };
+  return `<table><tr><th></th>${sz.map(z => `<th>${esc(presets.presets[z]?.label || z)}</th>`).join('')}</tr>${ps.map(pid => `<tr><td>${esc(people.find(x => x.id === pid)?.role?.slice(0, 60) || pid)}</td>${sz.map(z => { const rs = results.filter(r => r.pid === pid && r.size === z); return `<td>${rs.length ? rs.map(r => esc(lab[r.outcome] || r.outcome) + (r.steps ? ` (${r.steps})` : '')).join(', ') : ''}</td>`; }).join('')}</tr>`).join('')}</table>`; })()}` : ''}
 <h2>Screens by size</h2><p class="dim">Red boxes mark what the checks flagged. Click a screen to enlarge it.</p>${sheet || '<p class="dim">No screens captured.</p>'}
 <h2>Issues, most important first</h2><p class="dim">Order: ${['stops the task', 'repeated across runs or sizes', 'causes confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.</p>
 ${issueHtml || '<p>No issues were found by these checks. That does not mean there are none.</p>'}

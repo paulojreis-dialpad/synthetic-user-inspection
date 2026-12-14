@@ -86,12 +86,13 @@ export function order(issues, totalRuns) {
   for (const i of issues) {
     i.runsWith = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []))].length;
     i.sizes = [...new Set((i.evidenceCandidates || []).flatMap(c => c.sizes || []))];
+    i.personas = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []).map(id => String(id).split('__')[0]))];
     i.foundBy = [...new Set((i.evidenceCandidates || []).map(c => c.source))];
-    const repeated = i.problem !== 'stops_task' && i.problem !== 'cosmetic' && (i.runsWith >= 2 || i.sizes.length >= 2);
+    const repeated = i.problem !== 'stops_task' && i.problem !== 'cosmetic' && (i.runsWith >= 2 || i.sizes.length >= 2 || i.personas.length >= 2);
     i.rank = i.problem === 'stops_task' ? 0 : repeated ? 1 : i.problem === 'confusion' ? 2 : 3;
     i.band = ['Stops the task', 'Repeated across runs or sizes', 'Causes confusion or hesitation', 'Cosmetic'][i.rank];
   }
-  return issues.sort((a, b) => a.rank - b.rank || b.runsWith - a.runsWith || b.sizes.length - a.sizes.length);
+  return issues.sort((a, b) => a.rank - b.rank || b.personas.length - a.personas.length || b.runsWith - a.runsWith || b.sizes.length - a.sizes.length);
 }
 
 // No model available (or `--no-model`): issues straight from the code flags, in plain words.

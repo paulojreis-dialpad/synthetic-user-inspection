@@ -31,10 +31,15 @@ The questions live in `wizard.yaml`. Read it and follow it.
 ## Running
 
 1. `bin/sw build answers.yaml` writes the test files and prints the test folder.
-2. `bin/sw batch --test <test folder>/test.yaml` (it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the person's own `claude` or `codex` (`--provider` in test.yaml); no API key.
+2. `bin/sw batch --test <test folder>/test.yaml` (for several people, build one test folder per person with the same link, task and sizes, and pass every one: `bin/sw batch --test A/test.yaml --test B/test.yaml`; it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the person's own `claude` or `codex` (`--provider` in test.yaml); no API key.
 3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK`. When you see it, tell the person to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask the person to type a command.
 
 ## Reporting
+
+There is always ONE consolidated report for the whole review, whatever the number of people: issues merged across people, runs and sizes, with a "who got through" table. Never hand over one report per person. If separate batches were already run, `bin/sw combine <run folder> <run folder>... --out DIR` merges them into one report.
+
+Show progress as people and sizes ("person 2 of 4, size 3 of 5"), never as time. `bin/sw batch` prints lines in that form; relay them.
+
 
 `bin/sw batch` builds `<run folder>/report.html` at the end (a single file you can send or open): what this can't tell you, screens by size, issues in priority order, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes). Tell the person where it is and summarise the top three issues in your own words, with the check-with-people question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
 

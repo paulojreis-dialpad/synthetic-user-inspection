@@ -2,9 +2,11 @@ import { fileURLToPath } from 'node:url';
 // Runs a whole test: personas x runs x sizes in parallel, then the size sweep over the screens the runs visited.
 // node batch.mjs --test test.yaml --out DIR [--concurrency 3]
 // test.yaml: { test: { adapter, task, personas: [files], runs: 5, sizes: [names], sweep_sizes: [names], zoom: [1], model, exec_model, base } }
-import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import YAML from 'yaml';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import YAML from 'yaml';
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 ? process.argv[i + 1] : d; };
-const testFile = path.resolve(arg('test')); const t = YAML.parse(fs.readFileSync(testFile, 'utf8')).test;
+const testFiles = process.argv.flatMap((a, i) => a === '--test' ? [path.resolve(process.argv[i + 1])] : []);   // several --test files = several people, one run folder, one report
+const testFile = testFiles[0]; const t = YAML.parse(fs.readFileSync(testFile, 'utf8')).test;
+const readT = f => YAML.parse(fs.readFileSync(f, 'utf8')).test;
 const dir = path.dirname(testFile), rel = p => path.resolve(dir, p);
 let out = path.resolve(arg('out', path.join(dir, 'runs', new Date().toISOString().slice(0, 19).replace(/[-:T]/g, ''))));
 if (!arg('out')) { const base0 = out; for (let k = 2; fs.existsSync(out); k++) out = `${base0}-${k}`; }   // two batches in the same second get separate folders
@@ -12,24 +14,36 @@ fs.mkdirSync(out, { recursive: true });
 let conc = Number(arg('concurrency', 3)); const here = path.dirname(fileURLToPath(import.meta.url));
 const sizes = t.sizes ?? ['small-laptop'];
 const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;
-if (adapterCfg.browser?.profile) conc = 1;   // a saved browser profile can only be open once at a time
+const profileSrc = adapterCfg.browser?.profile ? adapterCfg.browser.profile.replace(/^~/, process.env.HOME) : null;
+// A saved browser profile can only be open once at a time, so each parallel worker gets its own copy of it (signed-in session included).
+if (profileSrc && !process.argv.includes('--concurrency')) conc = 1;
+const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
+const cloneProfile = n => { const dst = cloneDir(n); fs.cpSync(profileSrc, dst, { recursive: true, filter: f => !/(^|\/)(Singleton\w*|lockfile|Cache|Code Cache|GPUCache|Service Worker)$/.test(f) }); return dst; };
 const jobs = [];
-for (const pf of t.personas) { const pid = path.basename(pf).replace(/\.ya?ml$/, '');
-  for (const size of sizes) for (let r = 1; r <= (t.runs ?? 5); r++) jobs.push({ pf, pid, size, r }); }
+const people = [];   // { pf (absolute file), pid (the person's id, unique) }
+for (const tf of testFiles) { const tt = readT(tf);
+  if (tf !== testFile && (tt.task !== t.task || tt.adapter !== t.adapter)) console.log(`note: ${path.basename(path.dirname(tf))} uses a different task or adapter file name; its person is run with the first test's task and adapter`);
+  for (const f of tt.personas) { const pf = path.resolve(path.dirname(tf), f); let pid = null; try { pid = YAML.parse(fs.readFileSync(pf, 'utf8')).persona?.id; } catch {}
+    pid = String(pid || path.basename(f).replace(/\.ya?ml$/, '')).replace(/[^a-z0-9-]+/gi, '-'); for (let k = 2; people.some(x => x.pid === pid); k++) pid = pid.replace(/-\d+$/, '') + '-' + k;
+    people.push({ pf, pid }); } }
+for (const { pf, pid } of people) for (const size of sizes) for (let r = 1; r <= (t.runs ?? 5); r++) jobs.push({ pf, pid, size, r });
 const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => { o += d; for (const l of String(d).split('\n')) if (/HUMAN CHECK/.test(l)) console.log(l.trim()); }); p.on('close', c => res({ c, o })); });
 let next = 0, done = 0; const results = [];
 const live = new Map();   // runs in progress, for the heartbeat
 const beat = setInterval(() => { if (!live.size) return; const parts = [...live.keys()].map(id => { let n = 0; try { n = fs.readdirSync(path.join(out, 'runs', id, 'steps')).filter(f => /^\d+\.png$/.test(f)).length; } catch {} return `${id.replace('__', ' ').replace('__', ' ')} (step ${n})`; }); console.log(`... working: ${parts.join(', ')}`); }, 30000);
-async function worker() {
+const pids = people.map(x => x.pid), szs = sizes;
+const label = j => `persona ${pids.indexOf(j.pid) + 1} of ${pids.length} (${j.pid}) · size ${szs.indexOf(j.size) + 1} of ${szs.length} (${j.size})` + ((t.runs ?? 5) > 1 ? ` · run ${j.r} of ${t.runs ?? 5}` : '');
+async function worker(wn) {
+  const wprofile = profileSrc && conc > 1 ? cloneProfile(wn) : null;
   while (next < jobs.length) { const j = jobs[next++]; const d = path.join(out, 'runs', `${j.pid}__${j.size}__r${j.r}`);
-    const a = [path.join(here, 'walk.mjs'), '--persona', rel(j.pf), '--task', rel(t.task), '--adapter', rel(t.adapter), '--size', j.size, '--out', d];
+    const a = [path.join(here, 'walk.mjs'), '--persona', j.pf, '--task', rel(t.task), '--adapter', rel(t.adapter), '--size', j.size, '--out', d]; if (wprofile) a.push('--profile', wprofile);
     if (t.provider) a.push('--provider', t.provider); if (t.model) a.push('--model', t.model); if (t.exec_model) a.push('--exec-model', t.exec_model); if (t.base) a.push('--base', t.base);
-    const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${j.pid} ${j.size} run ${j.r}`);
+    const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`);
     const r = await sh(a); live.delete(id); done++; let run; try { run = JSON.parse(fs.readFileSync(path.join(d, 'run.json'), 'utf8')); } catch { run = { outcome: 'error', error: r.o.slice(-300) }; }
-    results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length}] ${j.pid} ${j.size} r${j.r}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
+    results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
 }
-await Promise.all(Array.from({ length: Math.min(conc, jobs.length) }, worker));
-clearInterval(beat);
+await Promise.all(Array.from({ length: Math.min(conc, jobs.length) }, (_, i) => worker(i)));
+clearInterval(beat); if (profileSrc) for (let n = 0; n < conc; n++) fs.rmSync(cloneDir(n), { recursive: true, force: true });
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
 // Sweep over every screen any run visited, plus adapter-listed extras.
 const urls = new Map();
@@ -42,7 +56,8 @@ const sw = !doSweep ? { o: 'size check skipped' } : await sh([path.join(here, 's
 console.log(sw.o.trim().split('\n').pop());
 // Keep what was asked next to what happened, then build the report.
 fs.mkdirSync(path.join(out, 'inputs'), { recursive: true });
-for (const f of [testFile, rel(t.adapter), rel(t.task), ...t.personas.map(rel), path.join(dir, 'answers.yaml')]) { try { fs.copyFileSync(f, path.join(out, 'inputs', path.basename(f))); } catch {} }
+for (const f of [testFile, rel(t.adapter), rel(t.task), path.join(dir, 'answers.yaml')]) { try { fs.copyFileSync(f, path.join(out, 'inputs', path.basename(f))); } catch {} }
+for (const { pf, pid } of people) { try { fs.copyFileSync(pf, path.join(out, 'inputs', `persona-${pid}.yaml`)); } catch {} }
 const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);
 if (!process.argv.includes('--no-report')) { const rp = await sh([path.join(here, 'report.mjs'), out]); console.log(rp.o.trim().split('\n').slice(-3).join('\n')); }
 console.log(`done: ${results.length} runs, $${cost.toFixed(2)} model cost (plan quota), out: ${out}`);

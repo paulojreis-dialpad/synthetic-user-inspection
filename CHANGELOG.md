@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+One consolidated report for several people: `sw batch --test A --test B` runs them together, `sw combine` merges batches run separately. The report shows who got through and how many people hit each issue. Progress lines read "persona 2 of 4, size 3 of 5". `batch --concurrency N` runs in parallel, each worker with its own copy of the saved browser profile.
+
 Dependencies install into `$SUI_HOME/deps` instead of the skill folder, so `npx skills list` shows the skill unmodified and updates keep them. Fixed paths with spaces (`batch`, `sizes`, `copy`).
 
 ## 0.1.1
