@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
-import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision } from './lib.mjs';
+import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision, scrollLikeAPerson } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
 import { SUI_HOME } from './env.mjs';
@@ -152,9 +152,9 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     if (blocked.some(r => r.test(f.name) || r.test(f.submit))) { result = 'blocked by test-environment safety rule'; entry.blocked = f.submit || f.name; }
     else { await page.keyboard.press('Enter'); result = 'pressed Enter'; }
   } else if (p.action === 'scroll_left' || p.action === 'scroll_right') {
-    await page.mouse.wheel((p.action === 'scroll_right' ? 1 : -1) * Math.round(snap.viewport.w * 0.6), 0); result = 'scrolled sideways';
+    result = await scrollLikeAPerson(page, (p.action === 'scroll_right' ? 1 : -1) * Math.round(snap.viewport.w * 0.6), 0);
   } else if (p.action === 'scroll_down' || p.action === 'scroll_up') {
-    await page.mouse.wheel(0, (p.action === 'scroll_down' ? 1 : -1) * Math.round(snap.viewport.h * 0.8)); result = 'scrolled';
+    result = await scrollLikeAPerson(page, 0, (p.action === 'scroll_down' ? 1 : -1) * Math.round(snap.viewport.h * 0.8));
   } else if (p.action === 'back') {
     backs++; if (backs > MAX_BACK) { outcome = 'gave_up'; entry.note = 'backtrack budget used up'; log.push(entry); break; }
     await page.goBack().catch(() => {}); result = 'went back';

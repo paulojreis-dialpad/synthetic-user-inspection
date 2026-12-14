@@ -31,6 +31,16 @@ try {
     check(`"*" blocks ${u}`, !ok(u));
   check('a private host listed by name is allowed', navDecision(new Set(['*', 'localhost']), 'http://localhost:3000/').ok);
   check('a named-hosts list blocks other sites', !navDecision(new Set(['example.com']), 'https://other.com/').ok);
+  {  // scrolling: pointer goes to the open dialog, and the result says what moved
+    const { scrollLikeAPerson, launchChromium } = await import('./lib.mjs'); const b = await launchChromium(); const pg = await b.newPage({ viewport: { width: 900, height: 500 } });
+    await pg.setContent('<body style="height:3000px;margin:0"><button id=g style="position:fixed;top:0;left:0">gear</button><div role=dialog style="position:fixed;top:60px;left:200px;width:500px;height:300px;overflow:auto"><div style="height:1200px">long list</div></div></body>');
+    await pg.mouse.move(5, 5);   // pointer left on the gear, outside the dialog, like after opening it
+    const a = await scrollLikeAPerson(pg, 0, 200); const moved = await pg.evaluate(() => ({ d: document.querySelector('[role=dialog]').scrollTop, w: scrollY }));
+    check('scroll with a dialog open moves the dialog, not the page behind', moved.d > 0 && moved.w === 0 && /dialog/.test(a));
+    await pg.evaluate(() => { document.querySelector('[role=dialog]').scrollTop = 99999; }); await pg.waitForTimeout(800); const e = await scrollLikeAPerson(pg, 0, 200);
+    check('scroll at the end of the dialog is not reported as scrolling the dialog: ' + e, !/scrolled the open dialog/.test(e));
+    await b.close();
+  }
   const rep = await run('report.mjs', [tmp, '--no-model']);
   check('report.html is built without a model', rep.c === 0 && fs.existsSync(path.join(tmp, 'report.html')));
 } catch (e) { console.error(e.message); failed++; }

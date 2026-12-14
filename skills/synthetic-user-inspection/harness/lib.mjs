@@ -179,3 +179,31 @@ export function navDecision(allowed, url) {
   const host = u.hostname.replace(/^\[|\]$/g, ''), web = u.protocol === 'http:' || u.protocol === 'https:';
   return { ok: web && (allowed.has(host) || (allowed.has('*') && !isPrivateHost(host))), blocked: web ? host : u.protocol };
 }
+
+// Scroll the way a person would: with the pointer over the open dialog if there is one (otherwise the middle of the window),
+// then report what actually moved, so "nothing more to see" can be told apart from "scrolled the wrong thing".
+export async function scrollLikeAPerson(page, dx, dy) {
+  const at = await page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const vis = e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 80 && r.height > 80 && cs.visibility !== 'hidden' && cs.display !== 'none' && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw; };
+    const dlgs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],[class*=modal i],[class*=dialog i],[class*=drawer i],[class*=popover i]')].filter(vis)
+      .filter(e => { const r = e.getBoundingClientRect(); return r.width * r.height < vw * vh * 0.97; });
+    // the last one in document order that holds scrollable content, else the last visible one
+    const scrolls = e => [e, ...e.querySelectorAll('*')].some(x => x.scrollHeight > x.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(x).overflowY));
+    const d = [...dlgs].reverse().find(scrolls) || dlgs[dlgs.length - 1];
+    const r = d ? d.getBoundingClientRect() : null;
+    const x = r ? Math.min(vw - 5, Math.max(5, r.left + r.width / 2)) : vw / 2, y = r ? Math.min(vh - 5, Math.max(5, r.top + r.height / 2)) : vh / 2;
+    return { x, y, inDialog: !!d };
+  });
+  const measure = () => page.evaluate(([x, y]) => {
+    const out = []; let e = document.elementFromPoint(x, y);
+    while (e && e !== document.documentElement && e !== document.body) { out.push(Math.round(e.scrollTop) + ',' + Math.round(e.scrollLeft)); e = e.parentElement; }
+    return out.join(';') + '|' + Math.round(scrollY) + ',' + Math.round(scrollX);
+  }, [at.x, at.y]);
+  const before = await measure();
+  await page.mouse.move(at.x, at.y); await page.mouse.wheel(dx, dy); await page.waitForTimeout(350);
+  const after = await measure();
+  if (before === after) return 'scrolled, but nothing moved (this is as far as it goes in that direction)';
+  const [e0, w0] = before.split('|'), [e1, w1] = after.split('|');
+  return e0 !== e1 ? (at.inDialog ? 'scrolled the open dialog' : 'scrolled a list on the page') : 'scrolled the page' + (at.inDialog ? ' behind the open dialog (the dialog itself did not move)' : '');
+}
