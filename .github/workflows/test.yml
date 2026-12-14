@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: cd harness && npm ci --ignore-scripts
-      - run: cd harness && npx playwright install --with-deps chromium
-      - run: cd harness && for f in *.mjs; do node --check "$f"; done
-      - run: cd harness && node selftest.mjs
+      - run: cd skills/synthetic-user-inspection/harness && npm ci --ignore-scripts
+      - run: cd skills/synthetic-user-inspection/harness && npx playwright install --with-deps chromium
+      - run: cd skills/synthetic-user-inspection/harness && for f in *.mjs; do node --check "$f"; done
+      - run: cd skills/synthetic-user-inspection/harness && node selftest.mjs

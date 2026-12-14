@@ -35,7 +35,7 @@ write('task.yaml', { task: { id: slug(a.flow.goal).slice(0, 30), goal: a.flow.go
 const profile = (scan.signInNeeded || scan.humanCheck) ? { browser: { profile: `~/.synthetic-user-inspection/profiles/${slug(u.hostname)}`, headless: false } } : {};
 // allowedHosts ['*'] (read-only): the person may follow links to other sites; sign-in, buying and deleting stay blocked below
 write('adapter.yaml', { adapter: { id: slug(u.hostname), start: { base: u.origin, url: u.pathname + u.search }, ...profile,
-  safety: { allowedHosts: ['*'], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
+  safety: { allowedHosts: ['*', u.hostname], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
 fs.writeFileSync(path.join(dir, 'screens.json'), JSON.stringify([{ id: 'start', url: u.pathname + u.search }], null, 1));
 const sizes = a.environment.sizes;
 write('test.yaml', { test: { adapter: 'adapter.yaml', task: 'task.yaml', personas: ['persona.yaml'], runs: checks.includes('walkthrough') ? Number(a.review.runs) : 0, sizes,

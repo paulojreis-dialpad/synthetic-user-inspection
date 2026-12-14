@@ -19,15 +19,30 @@ The report has a short "what this can't tell you" box, every screen at every siz
 You need Node 20+ (or let setup fetch one), Chrome or Edge (or let setup download Chromium), and the `claude` or `codex` command signed in.
 
 ```sh
-git clone https://github.com/paulojreis-dialpad/synthetic-user-inspection
-cd synthetic-user-inspection
-bin/sw setup                         # Node, dependencies and a browser check; asks before downloading anything
-bin/sw doctor --live                 # proves the browser and your model command work
-bin/sw install-skill --project DIR   # link the skill into one project (recommended); DIR is the folder you open your agent in
-# or: bin/sw install-skill --global  # every project: ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex)
+npx skills@latest add paulojreis-dialpad/synthetic-user-inspection
 ```
 
-Restart your agent after installing so it picks the skill up. Run data (reports, saved people, browser profiles) goes in `~/.synthetic-user-inspection`; set `SUI_HOME` to use another folder. `bin/sw --help` lists every command, and every command takes `--help`.
+It asks which agents and whether to install for this project or everywhere. Or be explicit: `-a claude-code -a codex` picks the agents, `-g` installs for every project. This uses the open [`skills`](https://github.com/vercel-labs/skills) installer; the repository is private, so it needs git or `gh` access to it. The installer sends anonymous usage data unless you set `DISABLE_TELEMETRY=1`.
+
+In Claude Code you can also install it as a plugin:
+
+```
+/plugin marketplace add paulojreis-dialpad/synthetic-user-inspection
+/plugin install synthetic-user-inspection@synthetic-user-inspection
+```
+
+Restart your agent after installing. The first time you use the skill, dependencies install themselves (Playwright and a YAML reader, about 20 MB). The agent also runs `bin/sw setup` for the Node and browser checks, and that asks before downloading anything big. To do it yourself, run `bin/sw setup` and then `bin/sw doctor --live` from the installed folder, for example `.claude/skills/synthetic-user-inspection/` or `.agents/skills/synthetic-user-inspection/`. After `npx skills update` the dependencies reinstall themselves on the next use, because they live inside the skill folder.
+
+Without npm, clone the repository and link the skill yourself:
+
+```sh
+git clone https://github.com/paulojreis-dialpad/synthetic-user-inspection
+cd synthetic-user-inspection/skills/synthetic-user-inspection
+bin/sw setup
+bin/sw install-skill --project DIR   # one project (recommended); or --global for every project
+```
+
+Run data (reports, saved people, browser profiles) goes in `~/.synthetic-user-inspection`; set `SUI_HOME` to use another folder. `bin/sw --help` lists every command, and every command takes `--help`.
 
 Then ask your agent to "inspect this flow as a new user" or "check how this page looks on a laptop", or run a short path yourself:
 
@@ -40,21 +55,21 @@ bin/sw copy https://example.com
 
 A walkthrough is a loop owned by code: a persona model sees only a screenshot and the text visible in it, a second call picks the control it described, and code clicks, counts steps and dead ends, and checks success. The persona's "doesn't know X" is an instruction, not something hidden from the model, so findings that depend on unfamiliar words are weaker evidence. A review pass merges duplicates and drops findings the screenshots don't support.
 
-Safety: read-only by default (allowed hosts, blocked click names such as sign in, buy, delete). Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a headless run opens a visible window and waits for a person.
+Safety: read-only by default. Blocked click names (sign in, buy, delete, send) stop the person from acting on a site. Links to other sites are followed by default; web pages only, never `file:` or the local network unless the adapter lists that host by name. Adapters can narrow this with `allowedHosts`. Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a headless run opens a visible window and waits for a person.
 
 ## Status
 
-Early (v0.1). Tested end to end on the local fixture in `fixtures/flights/` (a flight-search mock with ten planted defects) and on a few public sites. Not yet tried with real designers on real flows. See `PLAN.md` for the plan and what was verified, and `docs/NOTES.md` for decisions.
+Early (v0.1). Tested end to end on the local fixture in `fixtures/flights/` (a flight-search mock with ten planted defects) and on a few public sites. Not yet tried with real designers on real flows. See `docs/PLAN.md` for the plan and what was verified, and `docs/NOTES.md` for decisions.
 
 Known gaps: Windows is untested; keyboard-only and screen-reader checks are not built; the persona's knowledge limits are prompt-only; the quality of the findings has not been calibrated against real studies.
 
 ## Develop
 
 ```sh
-cd harness && npm ci && node selftest.mjs   # size check against the fixture, no model needed
+cd skills/synthetic-user-inspection/harness && npm ci && node selftest.mjs   # size check against the fixture, no model needed
 ```
 
-Layout: `SKILL.md` and `AGENTS.md` (agent instructions), `wizard.yaml` (the questions), `bin/sw` (entry point), `harness/` (the tool), `presets/` (window sizes), `adapters/` (per-app settings), `fixtures/` (test app), `report-outline.md`.
+Layout: everything the agent needs is in `skills/synthetic-user-inspection/`: `SKILL.md` and `AGENTS.md` (instructions), `wizard.yaml` (the questions), `bin/sw` (entry point), `harness/` (the tool), `presets/` (window sizes), `adapters/` (per-app settings), `fixtures/` (test app), `report-outline.md`. Plan and notes are in `docs/`.
 
 ## Licence
 

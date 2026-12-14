@@ -1,0 +1,8 @@
+{
+  "name": "synthetic-user-inspection",
+  "description": "Walk through a web app as a described person, check screens at real window sizes and read the copy for jargon. Builds one HTML report with a prioritised issue list.",
+  "version": "0.1.1",
+  "author": { "name": "Paulo Reis" },
+  "repository": "https://github.com/paulojreis-dialpad/synthetic-user-inspection",
+  "keywords": ["design", "usability", "ux", "copy", "responsive", "inspection"]
+}

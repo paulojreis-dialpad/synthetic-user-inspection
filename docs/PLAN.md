@@ -47,7 +47,7 @@ Saved personas are reused; a returning user can jump to step 2 with a persona ch
 
 ## How a run works
 
-Persona model sees a screenshot and visible text and answers short per-screen questions; a second call picks the control; code clicks, counts steps and dead ends and checks success. Basic limits: allowed hosts, blocked click names (also applied to Enter), step and dead-end budgets. A human check is never bypassed. A review pass merges duplicates and drops issues the screenshots and trace don't support.
+Persona model sees a screenshot and visible text and answers short per-screen questions; a second call picks the control; code clicks, counts steps and dead ends and checks success. Basic limits: blocked click names (also applied to Enter), step and dead-end budgets; links may go to any web site (default `allowedHosts: ["*"]`) but never to `file:` or the local network unless the adapter names the host. A human check is never bypassed. A review pass merges duplicates and drops issues the screenshots and trace don't support.
 
 ## Report
 

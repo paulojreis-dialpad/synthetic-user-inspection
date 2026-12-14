@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 export const HOME = os.homedir();
-export const SUI_HOME = process.env.SUI_HOME || path.join(HOME, '.synthetic-user-inspection');
+export const SUI_HOME = path.resolve((process.env.SUI_HOME || path.join(HOME, '.synthetic-user-inspection')).replace(/^~(?=$|\/)/, HOME));
 const isWin = process.platform === 'win32';
 
 // Folders where agent commands tend to live but that non-interactive shells often miss (nvm, user bins).

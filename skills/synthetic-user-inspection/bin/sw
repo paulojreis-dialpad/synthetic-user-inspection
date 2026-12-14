@@ -6,6 +6,9 @@
 #   sw walk|batch|sweep|serve|peek|login ...   see harness/*.mjs
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SUI_HOME="${SUI_HOME:-$HOME/.synthetic-user-inspection}"
+case "$SUI_HOME" in "~"|"~/"*) SUI_HOME="$HOME${SUI_HOME#\~}";; esac
+case "$SUI_HOME" in /*) ;; *) SUI_HOME="$PWD/$SUI_HOME";; esac   # a relative path would move with the current folder
+export SUI_HOME
 
 node_ok() { [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)' 2>/dev/null; }
 find_node() {
@@ -31,28 +34,37 @@ fetch_node() {
   echo "Node $V installed in $SUI_HOME/node (checksum verified)."
 }
 
+# The two npm packages the tool needs (Playwright and a YAML reader) install themselves on first use.
+ensure_deps() {
+  [ -d "$HERE/harness/node_modules/playwright" ] && [ -d "$HERE/harness/node_modules/yaml" ] && return 0
+  echo "First run: installing dependencies (Playwright and yaml, about 20 MB, one time)..." >&2
+  (cd "$HERE/harness" && PATH="$1:$PATH" npm install --ignore-scripts --no-audit --no-fund --loglevel=error) >&2 || { echo "Dependency install failed. Possible causes: no network (inside Codex's sandbox, ask for permission to run outside it), npm registry settings, or a read-only skill folder." >&2; exit 1; }
+}
 cmd="$1"; [ -n "$cmd" ] && shift
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "Every command takes --help."; }
 case "$cmd" in ""|-h|--help|help) usage; exit 0;; esac
-case " $* " in *" --help "*|*" -h "*) usage; exit 0;; esac
-# keep run data in one absolute place (a relative SUI_HOME would move with the current folder)
-case "$SUI_HOME" in /*) ;; *) SUI_HOME="$PWD/$SUI_HOME";; esac
-mkdir -p "$SUI_HOME" && export SUI_HOME
+case "$1" in --help|-h) usage; exit 0;; esac
 if [ "$cmd" = "install-skill" ]; then   # needs no Node; never acts without an explicit choice
-  case "$1" in
-    --project) BASE="${2:?usage: sw install-skill --project DIR}"; [ -d "$BASE" ] || { echo "No such folder: $BASE"; exit 1; };;
-    --global) BASE="$HOME";;
-    *) echo "usage: sw install-skill --project DIR   (this project only, recommended)"; echo "       sw install-skill --global        (every project, in ~/.claude/skills and ~/.agents/skills)"; exit 1;;
-  esac
-  LINKED=0
+  MODE=""; BASE=""; FORCE=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) MODE=project; BASE="${2:?usage: sw install-skill --project DIR}"; shift;;
+      --global) MODE=global; BASE="$HOME";;
+      --force) FORCE=1;;
+    esac; shift
+  done
+  [ -n "$MODE" ] || { echo "usage: sw install-skill --project DIR   (this project only, recommended)"; echo "       sw install-skill --global        (every project, in ~/.claude/skills and ~/.agents/skills)"; echo "       add --force to replace a link that points somewhere else"; exit 1; }
+  [ -d "$BASE" ] || { echo "No such folder: $BASE"; exit 1; }
+  HERE_P="$(cd "$HERE" && pwd -P)"; LINKED=0
   for d in ".claude/skills" ".agents/skills"; do
     T="$BASE/$d/synthetic-user-inspection"; mkdir -p "$BASE/$d"
-    if [ -L "$T" ] && [ "$(readlink "$T")" != "$HERE" ] && [ "$3" != "--force" ]; then echo "skipped $T: it already points to $(readlink "$T") (add --force to replace it)"; continue; fi
+    if [ -L "$T" ] && [ "$(cd "$T" 2>/dev/null && pwd -P)" != "$HERE_P" ] && [ "$FORCE" != 1 ]; then echo "skipped $T: it already points to $(readlink "$T") (add --force to replace it)"; continue; fi
     if [ -e "$T" ] && [ ! -L "$T" ]; then echo "skipped $T: something else is there"; continue; fi
     ln -sfn "$HERE" "$T" 2>/dev/null && { echo "linked $T"; LINKED=1; } || echo "could not link $T (no permission?)"
   done
   [ "$LINKED" = 1 ] && echo "Claude Code reads .claude/skills; Codex and other agents read .agents/skills. Restart the agent to pick it up."; [ "$LINKED" = 1 ] && exit 0 || exit 1
 fi
+mkdir -p "$SUI_HOME"
 case " $* " in *" --yes "*|*" -y "*) YES=1;; esac
 NODE="$(find_node)"
 
@@ -60,14 +72,11 @@ if [ "$cmd" = "setup" ]; then
   [ -z "$NODE" ] && { fetch_node; NODE="$(find_node)"; }
   [ -z "$NODE" ] && exit 1
   NODEDIR="$(dirname "$NODE")"
-  if [ ! -d "$HERE/harness/node_modules/playwright" ]; then
-    echo "Installing dependencies (one-time)..."
-    (cd "$HERE/harness" && PATH="$NODEDIR:$PATH" npm install --ignore-scripts --no-audit --no-fund --loglevel=error) || { echo "Dependency install failed. Check your network or npm registry settings."; exit 1; }
-  fi
+  ensure_deps "$NODEDIR"
   exec "$NODE" "$HERE/harness/setup.mjs" "$@"
 fi
 
+[ -f "$HERE/harness/$cmd.mjs" ] || { echo "Unknown command: $cmd. Run: sw --help"; exit 1; }
 [ -z "$NODE" ] && { echo "Node 20+ not found. Run: sw setup"; exit 1; }
-[ -d "$HERE/harness/node_modules/playwright" ] || { echo "Dependencies missing. Run: sw setup"; exit 1; }
-[ -f "$HERE/harness/$cmd.mjs" ] || { echo "Unknown command: $cmd. Try: sw setup | doctor | walk | batch | sweep | serve | peek | login"; exit 1; }
+ensure_deps "$(dirname "$NODE")"
 exec "$NODE" "$HERE/harness/$cmd.mjs" "$@"

@@ -78,14 +78,24 @@ const checkMet = (check, url, text) => !check ? false : check.all ? check.all.ev
 // ---- run ----
 const allowed = new Set(adapter.safety?.allowedHosts ?? [new URL(startUrl).hostname]);
 const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s, 'i'));
+const PRIVATE = h => /^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i.test(h) || /^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h === '::1' || /^(fc|fd|fe80)/i.test(h);
 const dialogs = [], newPages = [], blockedNav = new Set();
+let toolStop = null, netStreak = 0;   // step where the tool's own rules or the network, not the app, stopped the run
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
 let browser, context, engine, page, visible = adapter.browser?.headless === false;
 async function start(cfg, url) {
   ({ browser, context, engine } = await openContext(size, zoom, cfg));
   // Safety: the top-level page may only navigate to allowed hosts. Scripts, images and challenge widgets from other hosts load normally.
-  await context.route('**/*', r => { try { const q = r.request(); const top = q.isNavigationRequest() && q.frame().parentFrame() === null;
-    top && !allowed.has('*') && !allowed.has(new URL(q.url()).hostname) && !q.url().startsWith('data:') && !q.url().startsWith('about:') ? (blockedNav.add(new URL(q.url()).hostname), r.abort()) : r.continue(); } catch { r.continue(); } });
+  await context.route('**/*', r => { try {
+    const q = r.request(); if (!(q.isNavigationRequest() && q.frame().parentFrame() === null)) return r.continue();
+    const url = q.url(); if (url.startsWith('about:')) return r.continue();
+    const u = new URL(url), host = u.hostname.replace(/^\[|\]$/g, '');
+    const web = u.protocol === 'http:' || u.protocol === 'https:';
+    // Even with "*", only web pages and never the local network, unless that host is listed by name in the adapter.
+    const ok = web && (allowed.has(host) || (allowed.has('*') && !PRIVATE(host)));
+    if (ok) return r.continue();
+    blockedNav.add(web ? host : u.protocol); r.abort();
+  } catch { r.continue(); } });
   page = await context.newPage(); watch(page);
   context.on('page', p => { if (p !== page) { watch(p); newPages.push(p); } });
   await page.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(e => { throw new Error(`could not open ${url}: ${String(e).split('\n')[0]}`); });
@@ -200,7 +210,8 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   await settle(page);
   const after = await snapshotAll(page); const h2 = stateHash(after);
   const changed = h2 !== hash || opened; deadEnds = changed ? 0 : deadEnds + 1;
-  if (page.url().startsWith('chrome-error:')) { netError = true; entry.note = 'the browser could not load the page (network error)'; }
+  if (blockedNav.size && toolStop === null) toolStop = step;
+  if (page.url().startsWith('chrome-error:')) { netError = true; netStreak++; if (toolStop === null) toolStop = step; entry.note = 'the browser could not load the page (network error)'; if (netStreak >= 2) { outcome = 'error'; entry.result = result; log.push(entry); break; } } else netStreak = 0;
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
   log.push(entry);
@@ -213,6 +224,6 @@ const finalUrl = page.url();
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
 const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine,
-  provider, model: MODEL, exec_model: EXEC_MODEL, ...(blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(netError ? { net_error: true } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
+  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

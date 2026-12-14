@@ -6,6 +6,6 @@ sui/
 .DS_Store
 *.log
 # local adapters for real sites stay local; keep the examples
-adapters/*
-!adapters/example.yaml
-!adapters/flights-fixture.yaml
+**/adapters/*
+!**/adapters/example.yaml
+!**/adapters/flights-fixture.yaml

@@ -5,7 +5,9 @@ import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'n
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 ? process.argv[i + 1] : d; };
 const testFile = path.resolve(arg('test')); const t = YAML.parse(fs.readFileSync(testFile, 'utf8')).test;
 const dir = path.dirname(testFile), rel = p => path.resolve(dir, p);
-const out = path.resolve(arg('out', path.join(dir, 'runs', new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')))); fs.mkdirSync(out, { recursive: true });
+let out = path.resolve(arg('out', path.join(dir, 'runs', new Date().toISOString().slice(0, 19).replace(/[-:T]/g, ''))));
+if (!arg('out')) { const base0 = out; for (let k = 2; fs.existsSync(out); k++) out = `${base0}-${k}`; }   // two batches in the same second get separate folders
+fs.mkdirSync(out, { recursive: true });
 let conc = Number(arg('concurrency', 3)); const here = path.dirname(new URL(import.meta.url).pathname);
 const sizes = t.sizes ?? ['small-laptop'];
 const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;

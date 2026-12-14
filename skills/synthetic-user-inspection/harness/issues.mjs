@@ -44,13 +44,14 @@ export function collect(runDir) {
   let w = 0;
   for (const r of results) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
-    const rj0 = readJson(path.join(d, 'run.json'), {}); if (rj0.blocked_navigations?.length || rj0.net_error) continue;   // the tool's own host rule stopped this run: reported as a tool problem, not as an app issue
+    const stop = readJson(path.join(d, 'run.json'), {}).tool_stop_step ?? null;   // from this step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
     const shotOf = s => s?.shot ? `runs/${id}/${s.shot}` : null;
-    if (['gave_up', 'false_finish', 'budget'].includes(r.outcome)) {
+    if (['gave_up', 'false_finish', 'budget'].includes(r.outcome) && stop === null) {
       const last = steps[steps.length - 1] || {}, probe = last.probe || {};
       out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, size: r.size, sizes: [r.size], text: `The run ${r.outcome === 'gave_up' ? 'gave up' : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
     }
     for (const s of steps) {
+      if (stop !== null && s.step >= stop) continue;
       const p = s.probe || {}, res = s.result || '';
       if (p.confusion === 'slight' || p.confusion === 'very' || (p.confidence && p.confidence <= 2) || /nothing visible matched|could not|no longer on the page|blocked/i.test(res))
         out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id] });

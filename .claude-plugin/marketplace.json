@@ -1,0 +1,12 @@
+{
+  "name": "synthetic-user-inspection",
+  "description": "Synthetic user inspection: a skill and command-line tool for designers.",
+  "owner": { "name": "Paulo Reis" },
+  "plugins": [
+    {
+      "name": "synthetic-user-inspection",
+      "source": "./",
+      "description": "Walk through a web app as a described person, check screens at real window sizes and read the copy for jargon."
+    }
+  ]
+}
