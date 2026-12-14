@@ -66,6 +66,8 @@ try {
     process.env.SUI_LOAD_WAIT_MS = '6000'; await run('sweep.mjs', ['--screens', path.join(sf, 'screens.json'), '--out', t2, '--base', b2, '--sizes', 'small-laptop']); delete process.env.SUI_LOAD_WAIT_MS;
     const g2 = JSON.parse(fs.readFileSync(path.join(t2, 'size-grid.json'), 'utf8')); const slow = g2.find(c => c.screen === 'slow'), stuck = g2.find(c => c.screen === 'stuck');
     check('a slow-loading app is photographed after it has loaded, not on its splash', !!slow && !slow.error && /Open sound settings/.test((slow.controlNames || []).join(' ')));
+    const ov = g2.find(c => c.screen === 'overlay');
+    check('an app already in the page but hidden behind a splash is photographed after the splash is gone', !!ov && !ov.error && ov.shot && (() => { const b = fs.readFileSync(path.join(t2, ov.shot)); return b.length / (b.readUInt32BE(16) * b.readUInt32BE(20)) >= 0.012; })());
     check('an app stuck on its splash gives an error and no screenshot', !!stuck && !!stuck.error && !stuck.shot);
     s2.kill(); fs.rmSync(t2, { recursive: true, force: true });
   }

@@ -146,6 +146,17 @@ export function pageSnapshot(opts = {}) {
     parts.push((lastParent && lastParent !== pe ? '\n' : ' ') + t); lastParent = pe;
   }
   return {
+    splash: (() => {   // an opaque full-window layer with nothing to use in it (a loading splash) over the page
+      let e = document.elementFromPoint(vw / 2, vh / 2);
+      for (; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+        const cs = getComputedStyle(e), r = e.getBoundingClientRect();
+        if ((cs.position === 'fixed' || cs.position === 'absolute') && r.width >= vw * 0.9 && r.height >= vh * 0.9) {
+          const m = cs.backgroundColor.match(/rgba?\(([^)]+)\)/); const alpha = m ? (m[1].split(',')[3] === undefined ? 1 : Number(m[1].split(',')[3])) : 0;
+          return (alpha >= 0.9 || cs.backgroundImage !== 'none') && !e.querySelector(sel) && !e.matches('[role=dialog],[role=alertdialog],[aria-modal=true],dialog');
+        }
+      }
+      return false;
+    })(),
     viewport: { w: vw, h: vh }, scrollY: Math.round(window.scrollY),
     scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight,
     hScroll: document.documentElement.scrollWidth > vw + 1,
@@ -206,9 +217,15 @@ export function navDecision(allowed, url) {
 // Wait (default up to 15 s, SUI_LOAD_WAIT_MS overrides) until a page shows something a person could use, so a loading splash is never photographed.
 export async function waitUntilLoaded(page, snapshot, maxMs = Number(process.env.SUI_LOAD_WAIT_MS) || 15000) {
   const sparse = s => s.items.length < 3 && s.viewText.length < 200;
+  // The app can already be in the page but hidden behind a splash: a rich page that photographs as almost blank is not loaded yet.
+  const hidden = async s => {
+    if (s.splash) return true;   // the app is in the page but a splash layer covers it
+    if (s.items.length < 30) return false;
+    try { const b = await page.screenshot(); return b.length / (b.readUInt32BE(16) * b.readUInt32BE(20)) < 0.012; } catch { return false; }   // a rich page that photographs as almost blank
+  };
   let snap = await snapshot(); const t0 = Date.now();
-  while (sparse(snap) && Date.now() - t0 < maxMs) { await page.waitForTimeout(500); snap = await snapshot(); }
-  return { snap, loaded: !sparse(snap) };
+  while ((sparse(snap) || await hidden(snap)) && Date.now() - t0 < maxMs) { await page.waitForTimeout(500); snap = await snapshot(); }
+  return { snap, loaded: !sparse(snap) && !(await hidden(snap)) };
 }
 
 // Scroll the way a person would: with the pointer over the open dialog if there is one (otherwise the middle of the window),
