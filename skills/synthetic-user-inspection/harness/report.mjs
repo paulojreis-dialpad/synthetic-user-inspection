@@ -37,6 +37,7 @@ if (provider && checks.includes('copy') && grid.length && !fs.existsSync(path.jo
 
 // 2. candidates, then merge and prune
 const candidates = collect(runDir);
+if (candidates.cut) problems.push(`${candidates.cut} minor stumbles were left out before merging (at most 5 per run are kept).`);
 const byId = Object.fromEntries(candidates.map(c => [c.id, c]));
 let issues = [], dropped = [], usedModel = false;
 if (provider && candidates.length) {
@@ -73,6 +74,7 @@ const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const 
   <p>${esc(i.what)}</p>
   ${c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot') : ''}
   <p><b>Why it might matter.</b> ${esc(i.why)}</p>
+  ${(i.alternative_explanations || []).length ? `<p><b>Other explanations.</b> ${(i.alternative_explanations).map(esc).join(' ')}</p>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}
   <p class="check"><b>Check with people.</b> ${esc(i.question_for_people)}</p></div></article>`; }).join('');
 
 const runsTable = results.length ? `<table><tr><th>Person</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr>${results.map(r => `<tr><td>${esc(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</table>` : '<p class="dim">No walkthrough runs in this report.</p>';
@@ -82,6 +84,7 @@ for (const r of results) { const rj = readJson(path.join(runDir, 'runs', `${r.pi
   problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) tried to open ${hosts.join(', ')} and the tool blocked it, so what happened next says nothing about the app. ` + (local.length ? `${local.join(', ')} is on the local network or is not a web page; the tool blocks that unless the adapter lists the host by name in allowedHosts.` : `The adapter's allowedHosts did not include it; add it, or use ["*"] to follow links to any web site.`)); } }
 for (const r of results) { if (readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}).net_error) problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
 for (const c of grid.filter(c => c.error)) problems.push(`Screen "${c.screen}" could not be loaded at ${c.size}: ${c.error}.`);
+for (const sz of [...new Set(results.map(r => r.size))]) { const want = presets.presets[sz]; const rj = results.filter(r => r.size === sz).map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {})).find(x => x.window); if (want && rj && (Math.abs(rj.window.w - want.width) > want.width * 0.05 || Math.abs(rj.window.h - want.height) > want.height * 0.15)) problems.push(`Size "${sz}" was meant to be ${want.width}x${want.height} but the browser window was ${rj.window.w}x${rj.window.h}, so its results describe that window instead.`); }
 const firstRun = results.map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), null)).find(Boolean);
 const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);
 // Banners and pop-ups the tool cleared before looking, so the screens above are shown without them.
@@ -111,7 +114,7 @@ h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 12px;padding-to
 <h1>Synthetic user inspection</h1><div class="dim">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
 <div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by a simulated person and automatic checks, with no real people involved.</div>
 <div class="cant"><b>What this can't tell you.</b> Whether real people are confused, how they feel, or what their real context is, and nothing about anyone unlike the person described. A run that goes smoothly proves little, because the model already knows a lot about products and words. A stumble is a hint worth checking, not a finding.</div>
-${results.length ? `<h2>Who got through</h2><p class="dim">Outcome of each simulated walkthrough, by person and window size. A count of runs, not a rate.</p>${(() => { const ps = [...new Set(results.map(r => r.pid))], sz = [...new Set(results.map(r => r.size))].sort((a, b) => order_.indexOf(a) - order_.indexOf(b)); const lab = { finished: 'finished', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early', error: 'tool error', blocked_by_check: 'human check' };
+${results.length ? `<h2>Who got through</h2><p class="dim">Outcome of each simulated walkthrough, by person and window size. A count of runs, not a rate.</p>${(() => { const ps = [...new Set(results.map(r => r.pid))], sz = [...new Set(results.map(r => r.size))].sort((a, b) => order_.indexOf(a) - order_.indexOf(b)); const lab = { finished: 'claimed done', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early', error: 'tool error', blocked_by_check: 'human check' };
   return `<table><tr><th></th>${sz.map(z => `<th>${esc(presets.presets[z]?.label || z)}</th>`).join('')}</tr>${ps.map(pid => `<tr><td>${esc(people.find(x => x.id === pid)?.role?.slice(0, 60) || pid)}</td>${sz.map(z => { const rs = results.filter(r => r.pid === pid && r.size === z); return `<td>${rs.length ? rs.map(r => esc(lab[r.outcome] || r.outcome) + (r.steps ? ` (${r.steps})` : '')).join(', ') : ''}</td>`; }).join('')}</tr>`).join('')}</table>`; })()}` : ''}
 <h2>Screens by size</h2><p class="dim">Red boxes mark what the checks flagged. Click a screen to enlarge it.</p>${sheet || '<p class="dim">No screens captured.</p>'}
 <h2>Issues, most important first</h2><p class="dim">Order: ${['stops the task', 'repeated across runs or sizes', 'causes confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.</p>

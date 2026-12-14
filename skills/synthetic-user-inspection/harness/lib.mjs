@@ -63,10 +63,26 @@ export async function settle(pg, { first = false, maxMs = 8000 } = {}) {
 export function pageSnapshot(opts = {}) {
   const vw = window.innerWidth, vh = window.innerHeight;
   const start = opts.start || 0, ox = opts.ox || 0, oy = opts.oy || 0, MVW = opts.vw || vw, MVH = opts.vh || vh;   // iframes: numbering continues, positions are shifted into the main window
-  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[onclick],[tabindex]:not([tabindex="-1"])';
+  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[role=slider],[role=switch],[role=radio],[role=combobox],[role=option],[role=textbox],[role=spinbutton],[role=menuitemcheckbox],[role=menuitemradio],[role=treeitem],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
   const visible = el => {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if ((el.type === 'checkbox' || el.type === 'radio') && (cs.opacity === '0' || r.width < 2 || r.height < 2)) {   // a hidden input drawn as a custom box: look at its label
+      const lab = el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)); if (!lab) return false;
+      const lr = lab.getBoundingClientRect(); return lr.width > 0 && lr.height > 0 && getComputedStyle(lab).visibility !== 'hidden' && getComputedStyle(lab).display !== 'none';
+    }
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0';
+  };
+  const stateOf = el => {
+    const a = n => el.getAttribute(n), st = [];
+    if (el.type === 'checkbox' || el.type === 'radio') st.push(el.checked ? 'checked' : 'unchecked');
+    else if (a('aria-checked') != null) st.push(a('aria-checked') === 'true' ? 'on' : a('aria-checked') === 'mixed' ? 'mixed' : 'off');
+    if (a('aria-pressed') != null) st.push(a('aria-pressed') === 'true' ? 'pressed' : 'not pressed');
+    if (a('aria-expanded') != null) st.push(a('aria-expanded') === 'true' ? 'expanded' : 'collapsed');
+    if (a('aria-selected') === 'true') st.push('selected');
+    if (el.disabled || a('aria-disabled') === 'true') st.push('disabled (greyed out)');
+    if (el.readOnly || a('aria-readonly') === 'true') st.push('read-only');
+    if (el.type === 'range' || a('role') === 'slider') { const v = el.type === 'range' ? el.value : a('aria-valuenow'), mn = el.type === 'range' ? el.min || 0 : a('aria-valuemin'), mx = el.type === 'range' ? el.max || 100 : a('aria-valuemax'); st.push(`slider at ${v ?? '?'} (range ${mn ?? '?'} to ${mx ?? '?'})`); }
+    return st.join(', ');
   };
   const deepAll = (root, selector) => { const out = [...root.querySelectorAll(selector)]; for (const el of root.querySelectorAll('*')) if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector)); return out; };
   const nameOf = el => {
@@ -83,9 +99,10 @@ export function pageSnapshot(opts = {}) {
   els = els.concat(pointers);
   let n = start;
   const items = els.map(el => {
-    el.setAttribute('data-sw', String(++n));
-    const r = el.getBoundingClientRect();
     const lab = (el.type === 'checkbox' || el.type === 'radio') ? (el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))) : null;
+    const hid = !!lab && (getComputedStyle(el).opacity === '0' || el.getBoundingClientRect().width < 2);   // the real input is invisible: act on its label
+    const host = hid ? lab : el; host.setAttribute('data-sw', String(++n));
+    const r = host.getBoundingClientRect();
     const tr = lab ? lab.getBoundingClientRect() : r;
     const inView = r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw;
     let covered = false;
@@ -95,7 +112,7 @@ export function pageSnapshot(opts = {}) {
       role: el.getAttribute('role') || '', name: nameOf(el).slice(0, 120),
       near: [...(el.parentElement?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').slice(0, 40),
       hasName: /[\p{L}\p{N}]/u.test(nameOf(el)), placeholder: el.getAttribute('placeholder') || '',
-      value: (el.value ?? '').toString().slice(0, 60),
+      value: (el.value ?? '').toString().slice(0, 60), state: stateOf(el),
       box: { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) },
       inView: inView && r.top + oy >= 0 && r.left + ox >= 0 && r.bottom + oy <= MVH && r.right + ox <= MVW, covered,
       belowFold: r.top + oy >= MVH, offRight: r.right + ox > MVW + 1,
@@ -121,6 +138,7 @@ export function pageSnapshot(opts = {}) {
     const rg = document.createRange(); rg.selectNodeContents(node); const rr = rg.getBoundingClientRect();
     if (rr.width === 0 || rr.height === 0 || rr.bottom < 0 || rr.top > vh || rr.right < 0 || rr.left > vw) continue;
     const cs = getComputedStyle(pe); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    { const cx = Math.min(vw - 1, Math.max(0, rr.left + Math.min(rr.width / 2, 40))), cy = Math.min(vh - 1, Math.max(0, rr.top + rr.height / 2)); const top = document.elementFromPoint(cx, cy); if (top && !(pe.contains(top) || top.contains(pe))) continue; }   // behind a dialog or scrim: not readable
     parts.push((lastParent && lastParent !== pe ? '\n' : ' ') + t); lastParent = pe;
   }
   return {
@@ -128,6 +146,7 @@ export function pageSnapshot(opts = {}) {
     scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight,
     hScroll: document.documentElement.scrollWidth > vw + 1,
     innerScrollers: [...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && visible(e)).length,
+    scrollAreas: [...document.querySelectorAll('body *')].filter(e => e.scrollHeight > e.clientHeight + 24 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) && visible(e) && e.clientHeight > 80).map(e => { const r = e.getBoundingClientRect(); return { label: (e.getAttribute('aria-label') || e.getAttribute('role') || (e.innerText || '').trim().split('\n')[0] || e.tagName).slice(0, 40), moreBelow: Math.round(e.scrollHeight - e.clientHeight - e.scrollTop), moreAbove: Math.round(e.scrollTop), x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(a => a.moreBelow > 24 || a.moreAbove > 24).slice(0, 5),
     items, clippedText, overlays,
     text: document.body.innerText.replace(/\n{3,}/g, '\n\n').slice(0, 6000),
     viewText: parts.join('').replace(/[ \t]+\n/g, '\n').trim().slice(0, 3000),

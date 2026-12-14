@@ -44,7 +44,8 @@ Rules:
 - Never assume hidden features. You only see the screenshot and the visible text you are given.
 - Behave with this person's habits, patience and reading style.
 - Answer the per-screen questions before choosing an action. Describe the element to use in plain words (what it says or looks like and where it is), never by id or selector.
-- If nothing visible fits what they want, say so and choose scroll, back or give_up.
+- If nothing visible fits what they want, say so and choose scroll, back or give_up. A panel or dialog may hold more below what is visible: people scroll it before deciding a control does not exist.
+- Other things a person can do: hover (to see a menu or hint), drag (move a slider handle: say where to, in the text field, as a percentage or 'left', 'right', 'half'), press_key (Escape, Tab, Enter, or an arrow key, in the text field).
 - To submit a form or search after typing, use press_enter (the typed text stays in the box). Never type the word Enter.`;
 
 const personaCard = () => `ROLE: ${persona.role}
@@ -61,7 +62,7 @@ const PERSONA_SCHEMA = {
     looking_for: { type: 'string' }, expects: { type: 'string', description: 'which visible element they will use and what it will do' },
     confidence: { type: 'integer', minimum: 1, maximum: 5 }, confusion: { enum: ['none', 'slight', 'very'] },
     if_wrong: { type: 'string' },
-    action: { enum: ['click', 'type', 'select', 'press_enter', 'scroll_down', 'scroll_up', 'scroll_left', 'scroll_right', 'back', 'give_up', 'done'] },
+    action: { enum: ['click', 'type', 'select', 'hover', 'drag', 'press_key', 'press_enter', 'scroll_down', 'scroll_up', 'scroll_left', 'scroll_right', 'back', 'give_up', 'done'] },
     intention: { type: 'string', description: 'plain words: what to click/type/select and where it is on screen' },
     text: { type: 'string', description: 'text to type or the option to select' },
     memory_note: { type: 'string', description: 'max 300 chars: what this person now believes and has tried' },
@@ -104,8 +105,8 @@ async function showToPerson() {
 }
 { const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 
-const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false;
-const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
+const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null;
+const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value + '|' + (i.state || '')).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
 const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await page.title().catch(() => '') + ' ' + await page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '').catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const rematch = (it, now) => now.items.filter(i => i.frame === it.frame && i.tag === it.tag && i.name === it.name && (i.role || '') === (it.role || '')).sort((a, b) => dist(a.box, it.box) - dist(b.box, it.box))[0] ?? null;
@@ -137,17 +138,20 @@ for (let step = 1; step <= MAX_STEPS; step++) {
       system: PERSONA_SYSTEM, schema: PERSONA_SCHEMA, images: [shot],
       prompt: `${personaCard()}\n\nGOAL (in this person's words): ${task.goal}\n\nSTEP ${step} of at most ${MAX_STEPS}. Dead ends in a row: ${deadEnds}. Backtracks used: ${backs}/${MAX_BACK}.\n` +
         `RECENT HISTORY:\n${memory.slice(-4).map(m => `- step ${m.step}: ${m.did} -> ${m.result}`).join('\n') || '- none yet'}\nYOUR NOTES SO FAR: ${notes || 'none'}\n\n` +
-        `The attached screenshot ./${shot} shows the part of the page the person can currently see (the window is ${snap.viewport.w}x${snap.viewport.h}). Look at it.\nTEXT VISIBLE IN THE SCREENSHOT (the page may continue above or below):\n"""\n${snap.viewText}\n"""\n\nAnswer the questions, then choose one action.`,
+        `The attached screenshot ./${shot} shows the part of the page the person can currently see (the window is ${snap.viewport.w}x${snap.viewport.h}). Look at it.\n${snap.scrollAreas?.length ? 'PARTS OF THE SCREEN THAT SCROLL (content hidden until scrolled): ' + snap.scrollAreas.map(a => `"${a.label}"${a.moreBelow > 24 ? ` has about ${a.moreBelow}px more below` : ''}${a.moreAbove > 24 ? ` and ${a.moreAbove}px above` : ''}`).join('; ') + '\n' : ''}TEXT VISIBLE IN THE SCREENSHOT (the page may continue above or below):\n"""\n${snap.viewText}\n"""\n\nAnswer the questions, then choose one action.`,
     });
   } catch (e) { entry.error = 'persona call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
   entry.probe = { looking_for: p.looking_for, expects: p.expects, confidence: p.confidence, confusion: p.confusion, if_wrong: p.if_wrong };
   entry.action = p.action; entry.intention = p.intention; entry.text = p.text; notes = (p.memory_note || '').slice(0, 300);
 
-  if (p.action === 'give_up') { outcome = 'gave_up'; log.push(entry); break; }
+  if (p.action === 'give_up') { outcome = 'gave_up'; gaveUpBy = 'chose'; log.push(entry); break; }
   if (p.action === 'done') { outcome = !task.success_check ? 'finished' /* no automatic check: the person decided */ : checkMet(task.success_check, page.url(), snap.text) ? 'success' : 'false_finish'; log.push(entry); break; }
 
   let result = '', opened = false;
-  if (p.action === 'press_enter') {
+  if (p.action === 'press_key') {
+    const k = ({ esc: 'Escape', escape: 'Escape', tab: 'Tab', enter: 'Enter', space: 'Space', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' })[String(p.text || '').trim().toLowerCase().replace(/^arrow ?/, '')] || (/^(Escape|Tab|Enter|Space|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(String(p.text || '').trim()) ? String(p.text).trim() : null);
+    if (!k) result = `that key is not available to try (${p.text})`; else { await page.keyboard.press(k); result = `pressed ${k}`; }
+  } else if (p.action === 'press_enter') {
     const f = await page.evaluate(() => { const a = document.activeElement; const sub = a?.form?.querySelector('[type=submit],button'); return { name: (a?.getAttribute?.('aria-label') || a?.innerText || a?.value || a?.name || '').toString().slice(0, 80), submit: (sub?.innerText || sub?.value || '').slice(0, 80) }; }).catch(() => ({ name: '', submit: '' }));
     if (blocked.some(r => r.test(f.name) || r.test(f.submit))) { result = 'blocked by test-environment safety rule'; entry.blocked = f.submit || f.name; }
     else { await page.keyboard.press('Enter'); result = 'pressed Enter'; }
@@ -161,18 +165,19 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   } else {
     // Controls on screen first, and not hidden under a banner or dialog, so long pages do not crowd out what is visible.
     const ordered = [...snap.items.filter(i => i.inView && !i.covered), ...snap.items.filter(i => !i.inView)];
-    const items = ordered.slice(0, 150).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
+    const items = ordered.slice(0, 150).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
     let ex;
     try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe person said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
     catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
     entry.executor = ex;
     const it = snap.items.find(i => i.id === ex.id);
-    if (!it) result = 'nothing visible matched what they described';
+    if (!it) { result = 'nothing visible matched what they described'; entry.miss = true; }
     else if (blocked.some(r => r.test(it.name))) { result = 'blocked by test-environment safety rule'; entry.blocked = it.name; }
     else {
       // The page may have re-rendered while the models were thinking: find the same control again just before acting.
       const now = await snapshotAll(page); const tgt = rematch(it, now);
-      if (!tgt) result = `"${it.name || it.tag}" is no longer on the page`;
+      if (!tgt) { result = `"${it.name || it.tag}" is no longer on the page`; entry.miss = true; }
+      else if (/disabled/.test(tgt.state || '') && ['click', 'type', 'select', 'drag'].includes(p.action)) { result = `"${it.name || it.tag}" is greyed out (disabled), so nothing happens`; entry.disabled = true; }
       else {
         const loc = (now.frames[tgt.frame] || page).locator(`[data-sw="${tgt.id}"]`).first();
         try {
@@ -185,13 +190,26 @@ for (let step = 1; step <= MAX_STEPS; step++) {
               const m = t.replace(/\D/g, '').match(/^(\d{2})(\d{2})(\d{4})$/); if (!m) throw new Error('date not accepted');
               await loc.fill(`${m[3]}-${m[2]}-${m[1]}`);
             }
-          } else if (p.action === 'type') await loc.fill(p.text ?? '', { timeout: 4000 });
+          } else if (p.action === 'type') {
+            const editable = await loc.evaluate(e => /^(INPUT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable || e.getAttribute('role') === 'textbox' || e.getAttribute('role') === 'combobox').catch(() => false);
+            if (editable) { await loc.fill(p.text ?? '', { timeout: 4000 }).catch(async () => { await loc.click({ timeout: 4000 }); await page.keyboard.type(p.text ?? '', { delay: 25 }); }); }
+            else { await loc.click({ timeout: 4000 }); await page.waitForTimeout(400); await page.keyboard.type(p.text ?? '', { delay: 25 }); }   // a search button that opens a box: click it, then type, as a person would
+          } else if (p.action === 'hover') { await loc.hover({ timeout: 4000 }); await page.waitForTimeout(500); }
+          else if (p.action === 'drag') {
+            const bx = await loc.boundingBox(); if (!bx) throw new Error('control has no size');
+            const want = String(p.text || '').toLowerCase(); const m = want.match(/(\d+(?:\.\d+)?)\s*%?/);
+            const frac = /half|middle/.test(want) ? 0.5 : /max|right|full|up|louder|top/.test(want) ? 1 : /min|left|zero|mute|off|down|quiet|bottom/.test(want) ? 0 : m ? Math.min(1, Math.max(0, Number(m[1]) / 100)) : 0.5;
+            const cur = await loc.evaluate(e => { const a = n => e.getAttribute(n); if (e.type === 'range') return (e.value - (e.min || 0)) / ((e.max || 100) - (e.min || 0)); if (a('aria-valuenow') != null) return (a('aria-valuenow') - (a('aria-valuemin') || 0)) / ((a('aria-valuemax') || 100) - (a('aria-valuemin') || 0)); return null; }).catch(() => null);
+            const y = bx.y + bx.height / 2, x1 = bx.x + bx.width * frac, x0 = bx.x + bx.width * (cur ?? 0.5);
+            await page.mouse.move(x0, y); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, y, { steps: 6 }); await page.mouse.move(x1, y, { steps: 6 }); await page.mouse.up();
+          }
           else if (p.action === 'select') {
             const opts = await loc.locator('option').allTextContents(); const want = (p.text || '').toLowerCase();
             const hit = opts.find(o => o.toLowerCase() === want) ?? opts.find(o => o.toLowerCase().includes(want));
             if (!hit) throw new Error('no such option'); await loc.selectOption({ label: hit });
           } else await loc.click({ timeout: 4000 });
           result = `${p.action} on "${it.name || it.tag}"`;
+          if (p.action === 'drag') { const st = await loc.evaluate(e => e.type === 'range' ? e.value : e.getAttribute('aria-valuenow')).catch(() => null); if (st != null) result += ` (slider now at ${st})`; }
         } catch (e) { result = `could not ${p.action} "${it.name}" (${String(e).split('\n')[0].slice(0, 80)})`; }
       }
     }
@@ -203,21 +221,21 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   }
   await settle(page);
   const after = await snapshotAll(page); const h2 = stateHash(after);
-  const changed = h2 !== hash || opened; deadEnds = changed ? 0 : deadEnds + 1;
+  const changed = h2 !== hash || opened; deadEnds = changed || entry.disabled ? 0 : deadEnds + 1;   // a greyed-out control is information, not a dead end
   if (blockedNav.size && toolStop === null) toolStop = step;
   if (page.url().startsWith('chrome-error:')) { netError = true; netStreak++; if (toolStop === null) toolStop = step; entry.note = 'the browser could not load the page (network error)'; if (netStreak >= 2) { outcome = 'error'; entry.result = result; log.push(entry); break; } } else netStreak = 0;
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
   log.push(entry);
   if (checkMet(task.success_check, page.url(), after.text)) { outcome = 'success'; entry.note = 'success check met'; await page.screenshot({ path: path.join(out, 'steps/final.png') }); break; }
-  if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
+  if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
 const finalSnap = await snapshotAll(page).catch(() => null);
 if (outcome !== 'success' && finalSnap && checkMet(task.success_check, page.url(), finalSnap.text)) outcome = outcome === 'false_finish' ? 'success_after_false_finish' : 'success';
-const finalUrl = page.url();
+const finalUrl = page.url(); const dprNow = await page.evaluate(() => devicePixelRatio).catch(() => null);
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
-const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine,
-  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
+const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
+  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

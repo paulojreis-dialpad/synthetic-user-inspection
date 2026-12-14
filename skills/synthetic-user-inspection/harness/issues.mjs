@@ -46,38 +46,46 @@ export function collect(runDir) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
     const stop = readJson(path.join(d, 'run.json'), {}).tool_stop_step ?? null;   // from this step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
     const shotOf = s => s?.shot ? `runs/${id}/${s.shot}` : null;
+    const rj = readJson(path.join(d, 'run.json'), {}); const misses = steps.filter(x => x.miss).length;
     if (['gave_up', 'false_finish', 'budget'].includes(r.outcome) && stop === null) {
       const last = steps[steps.length - 1] || {}, probe = last.probe || {};
-      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, size: r.size, sizes: [r.size], text: `The run ${r.outcome === 'gave_up' ? 'gave up' : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
+      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, size: r.size, sizes: [r.size], maybeTool: misses > 0, text: `The run ${r.outcome === 'gave_up' ? (rj.gave_up_by === 'patience' ? 'stopped after repeated steps with no visible change (its patience limit)' : 'gave up') : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}${misses ? ` [${misses} step(s) in this run found no matching control, which can be a limit of the tool and not of the app]` : ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
     }
     for (const s of steps) {
       if (stop !== null && s.step >= stop) continue;
       const p = s.probe || {}, res = s.result || '';
+      if (s.disabled) continue;   // a greyed-out control is the app saying 'not yet', not a stumble
       if (p.confusion === 'slight' || p.confusion === 'very' || (p.confidence && p.confidence <= 2) || /nothing visible matched|could not|no longer on the page|blocked/i.test(res))
-        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id] });
+        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id], maybeTool: !!s.miss || /could not/.test(res) });
     }
   }
   // copy review
   const copy = readJson(path.join(runDir, 'copy.json'), []);
   copy.forEach((c, i) => out.push({ id: 'C' + (i + 1), source: 'copy review', kind: c.type, screen: c.screen, sizes: [c.size], size: c.size, text: `"${c.text}" (${c.type}): ${c.why}`, question: c.question_for_people, shot: c.shot, runs: [] }));
-  return out.slice(0, 120);
+  // Keep every finding about a run that did not finish and every size-check finding; limit the small stumbles per run, not overall.
+  const keep = []; const perRun = new Map();
+  for (const c of out) { if (c.kind !== 'stumble') { keep.push(c); continue; } const k = (perRun.get(c.run) || 0) + 1; perRun.set(c.run, k); if (k <= 5) keep.push(c); }
+  keep.cut = out.length - keep.length;
+  return keep;
 }
 
 const REVIEW_SCHEMA = { type: 'object', additionalProperties: false, properties: {
   issues: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
     title: { type: 'string' }, what: { type: 'string' }, why: { type: 'string' }, question_for_people: { type: 'string' },
-    problem: { enum: ['stops_task', 'confusion', 'cosmetic'] }, evidence: { type: 'array', items: { type: 'string' } }, screenshot_from: { type: 'string' } },
-    required: ['title', 'what', 'why', 'question_for_people', 'problem', 'evidence', 'screenshot_from'] } },
+    problem: { enum: ['stops_task', 'confusion', 'cosmetic'] }, alternative_explanations: { type: 'array', items: { type: 'string' } }, tool_limit_suspected: { type: 'boolean' }, evidence: { type: 'array', items: { type: 'string' } }, screenshot_from: { type: 'string' } },
+    required: ['title', 'what', 'why', 'question_for_people', 'problem', 'alternative_explanations', 'tool_limit_suspected', 'evidence', 'screenshot_from'] } },
   dropped: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, reason: { type: 'string' } }, required: ['id', 'reason'] } } },
   required: ['issues', 'dropped'] };
 
 export async function review(runDir, candidates, { provider, model }) {
   if (!candidates.length) return { issues: [], dropped: [] };
-  const lines = candidates.map(c => `${c.id} [${c.source}${c.run ? ', run ' + c.run : ''}${c.sizes?.length ? ', ' + c.sizes.join('/') : ''}] ${c.text}${c.shot ? ' (screenshot: ' + c.shot + ')' : ''}`).join('\n');
+  const lines = candidates.map(c => `${c.id} [${c.source}${c.run ? ', run ' + c.run : ''}${c.sizes?.length ? ', ' + c.sizes.join('/') : ''}${c.maybeTool ? ', POSSIBLE TOOL LIMIT' : ''}] ${c.text}${c.shot ? ' (screenshot: ' + c.shot + ')' : ''}`).join('\n');
   const imgs = [...new Set(candidates.filter(c => c.shot).sort((a, b) => (a.source === 'size check') - (b.source === 'size check')).map(c => c.shot))].filter(p => fs.existsSync(path.join(runDir, p))).slice(0, 6);
   const r = await ask({ provider, model, cwd: runDir, schema: REVIEW_SCHEMA, images: imgs,
     system: `You tidy the findings of an automated inspection of a web app into a short issue list for a designer. The findings come from code checks, from simulated people trying a task, and from a wording review. Be accurate and plain; do not invent anything.`,
-    prompt: `Candidate findings (id, where it came from, text):\n${lines}\n\nAttached are some of the screenshots they refer to.\n\nDo this:\n- Merge candidates that describe the same underlying problem into one issue (list all their ids in "evidence").\n- Drop a candidate (put it in "dropped" with a short reason) if the screenshots and text do not support it, if it is a duplicate you merged, or if it is noise (for example dozens of small-target flags that do not matter, or a stumble that is only the simulated person scrolling). Do not drop a size-check finding about the main button being out of view, a dialog's buttons being out of reach, or content cut off, unless it is plainly harmless: designers rarely check small laptop windows.\n- For each issue write: a short title; "what" (what happens, one sentence, concrete); "why" (why it might matter to a person, one sentence, no certainty); "question_for_people" (one question a researcher could ask real people to check it); "problem": stops_task if a person could not finish because of it, confusion if it could slow or mislead them, cosmetic otherwise; "screenshot_from": the id of the one candidate whose screenshot shows it best.\n- Say "the simulated person", never "users". Do not give severity scores. Keep each field short.` });
+    prompt: `Candidate findings (id, where it came from, text):\n${lines}\n\nAttached are some of the screenshots they refer to.\n\nDo this:\n- Merge candidates that describe the same underlying problem into one issue (list all their ids in "evidence").\n- Drop a candidate (put it in "dropped" with a short reason) if the screenshots and text do not support it, if it is a duplicate you merged, or if it is noise (for example dozens of small-target flags that do not matter, or a stumble that is only the simulated person scrolling). Do not drop a size-check finding about the main button being out of view, a dialog's buttons being out of reach, or content cut off, unless it is plainly harmless: designers rarely check small laptop windows.\n- For each issue write: a short title; "what" (what happens, one sentence, concrete); "why" (why it might matter to a person, one sentence, no certainty); "question_for_people" (one question a researcher could ask real people to check it); "problem": stops_task if a person could not finish because of it, confusion if it could slow or mislead them, cosmetic otherwise; "screenshot_from": the id of the one candidate whose screenshot shows it best.\n- Never write that a control or setting does not exist; write that the simulated person did not find it. For each issue list "alternative_explanations": other reasons this could have happened, always including any limit of the tool (it cannot always see hidden or scrollable content, cannot always drag or hover, and may have clicked the wrong control) and the test account's state. Set "tool_limit_suspected" true if evidence is mostly candidates marked POSSIBLE TOOL LIMIT, or if the person never reached the place where the thing would be.
+- "question_for_people" must be open and must not assume the finding (ask where they would look, not whether they could find the missing thing).
+- Say "the simulated person", never "users". Do not give severity scores. Keep each field short.` });
   return r.data;
 }
 
@@ -88,7 +96,9 @@ export function order(issues, totalRuns) {
     i.sizes = [...new Set((i.evidenceCandidates || []).flatMap(c => c.sizes || []))];
     i.personas = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []).map(id => String(id).split('__')[0]))];
     i.foundBy = [...new Set((i.evidenceCandidates || []).map(c => c.source))];
-    const repeated = i.problem !== 'stops_task' && i.problem !== 'cosmetic' && (i.runsWith >= 2 || i.sizes.length >= 2 || i.personas.length >= 2);
+    if (i.problem === 'stops_task' && (i.tool_limit_suspected || (i.evidenceCandidates || []).length && (i.evidenceCandidates || []).every(c => c.maybeTool))) { i.problem = 'confusion'; i.demoted = 'Possibly caused by a limit of the tool, so not ranked as stopping the task.'; }
+    const sizeCheck = (i.foundBy || []).includes('size check');
+    const repeated = i.problem !== 'stops_task' && i.problem !== 'cosmetic' && (i.personas.length >= 2 || (sizeCheck && i.sizes.length >= 2));
     i.rank = i.problem === 'stops_task' ? 0 : repeated ? 1 : i.problem === 'confusion' ? 2 : 3;
     i.band = ['Stops the task', 'Repeated across runs or sizes', 'Causes confusion or hesitation', 'Cosmetic'][i.rank];
   }

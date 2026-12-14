@@ -39,6 +39,22 @@ try {
     check('scroll with a dialog open moves the dialog, not the page behind', moved.d > 0 && moved.w === 0 && /dialog/.test(a));
     await pg.evaluate(() => { document.querySelector('[role=dialog]').scrollTop = 99999; }); await pg.waitForTimeout(800); const e = await scrollLikeAPerson(pg, 0, 200);
     check('scroll at the end of the dialog is not reported as scrolling the dialog: ' + e, !/scrolled the open dialog/.test(e));
+    // what the person can perceive: control state, sliders, hidden checkbox inputs, scroll areas, text behind a dialog
+    const { pageSnapshot } = await import('./lib.mjs'); const pg2 = await (await launchChromium()).newPage({ viewport: { width: 900, height: 500 } });
+    await pg2.setContent(`<body style="margin:0"><p style="position:absolute;top:10px;left:10px">Behind text</p>
+      <label style="position:absolute;top:40px;left:10px"><input type=checkbox style="opacity:0;position:absolute"> Calls</label>
+      <label style="position:absolute;top:70px;left:10px"><input type=checkbox checked> Meetings</label>
+      <button disabled style="position:absolute;top:100px;left:10px">Save Changes</button>
+      <div role=slider aria-valuenow=40 aria-valuemin=0 aria-valuemax=100 aria-label="Volume" tabindex=0 style="position:absolute;top:140px;left:10px;width:200px;height:20px;background:#ccc"></div>
+      <div style="position:fixed;inset:0;background:rgba(0,0,0,.5)"></div>
+      <div role=dialog style="position:fixed;top:200px;left:300px;width:300px;height:200px;overflow:auto;background:#fff"><div style="height:900px">Dialog text</div></div></body>`);
+    const sn = await pg2.evaluate(pageSnapshot); const by = n => sn.items.find(i => i.name === n);
+    check('control state is reported (unchecked, checked, disabled)', /unchecked/.test(by('Calls')?.state || '') && /^checked/.test(by('Meetings')?.state || '') && /disabled/.test(by('Save Changes')?.state || ''));
+    check('an invisible checkbox input is offered through its label', !!by('Calls') && by('Calls').box.w > 20);
+    check('a custom slider is listed with its value', /slider at 40/.test(by('Volume')?.state || ''));
+    check('a scrolling dialog is reported as having more below', sn.scrollAreas.some(a => a.moreBelow > 100));
+    check('text behind a dialog or scrim is not listed as visible', !/Behind text/.test(sn.viewText) && /Dialog text/.test(sn.viewText));
+    await pg2.context().browser().close();
     await b.close();
   }
   const rep = await run('report.mjs', [tmp, '--no-model']);
