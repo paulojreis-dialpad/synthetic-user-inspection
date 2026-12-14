@@ -105,7 +105,7 @@ async function showToPerson() {
 }
 { const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 
-const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null;
+const log = []; const memory = []; let notes = ''; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value + '|' + (i.state || '')).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
 const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await page.title().catch(() => '') + ' ' + await page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '').catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -171,7 +171,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
     entry.executor = ex;
     const it = snap.items.find(i => i.id === ex.id);
-    if (!it) { result = 'nothing visible matched what they described'; entry.miss = true; }
+    if (!it) { result = 'no control on the screen matched that description (it may be described differently, be out of view in a panel that scrolls, or not exist); look at the screenshot again before repeating it'; entry.miss = true; }
     else if (blocked.some(r => r.test(it.name))) { result = 'blocked by test-environment safety rule'; entry.blocked = it.name; }
     else {
       // The page may have re-rendered while the models were thinking: find the same control again just before acting.
@@ -221,13 +221,14 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   }
   await settle(page);
   const after = await snapshotAll(page); const h2 = stateHash(after);
-  const changed = h2 !== hash || opened; deadEnds = changed || entry.disabled ? 0 : deadEnds + 1;   // a greyed-out control is information, not a dead end
+  const changed = h2 !== hash || opened; deadEnds = changed || entry.disabled || entry.miss ? 0 : deadEnds + 1; missStreak = entry.miss ? missStreak + 1 : 0;   // a greyed-out control is information, not a dead end
   if (blockedNav.size && toolStop === null) toolStop = step;
   if (page.url().startsWith('chrome-error:')) { netError = true; netStreak++; if (toolStop === null) toolStop = step; entry.note = 'the browser could not load the page (network error)'; if (netStreak >= 2) { outcome = 'error'; entry.result = result; log.push(entry); break; } } else netStreak = 0;
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
   log.push(entry);
   if (checkMet(task.success_check, page.url(), after.text)) { outcome = 'success'; entry.note = 'success check met'; await page.screenshot({ path: path.join(out, 'steps/final.png') }); break; }
+  if (missStreak >= 4) { outcome = 'gave_up'; gaveUpBy = 'no-match'; entry.note = '4 descriptions in a row matched no control on the screen'; break; }
   if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
 const finalSnap = await snapshotAll(page).catch(() => null);
