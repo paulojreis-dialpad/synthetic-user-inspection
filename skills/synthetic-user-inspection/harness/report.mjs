@@ -7,7 +7,7 @@ import { findCommand } from './env.mjs';
 import { pickProvider, modelFor } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
-import { presets } from './lib.mjs';
+import { presets, isPrivateHost } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const runDir = path.resolve(args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--provider') || '.');
@@ -74,8 +74,10 @@ const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const 
   <p class="check"><b>Check with people.</b> ${esc(i.question_for_people)}</p></div></article>`; }).join('');
 
 const runsTable = results.length ? `<table><tr><th>Person</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr>${results.map(r => `<tr><td>${esc(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</table>` : '<p class="dim">No walkthrough runs in this report.</p>';
-for (const r of results) { if (r.outcome === 'error') problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) was stopped by a human check and was not completed.`); }
-for (const r of results) { const rj = readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}); if (rj.blocked_navigations?.length) problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) tried to open ${rj.blocked_navigations.join(', ')}, which the tool's allowed-hosts rule blocked, so what happened next says nothing about the app. Set allowedHosts to ["*"] in the adapter to let the person follow links to other sites.`); }
+for (const r of results) { if (r.outcome === 'error' && readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}).tool_stop_step == null) problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) was stopped by a human check and was not completed.`); }
+for (const r of results) { const rj = readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}); if (rj.blocked_navigations?.length) {
+  const hosts = rj.blocked_navigations, local = hosts.filter(h => isPrivateHost(h) || !/^[\w.-]+$/.test(h));
+  problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) tried to open ${hosts.join(', ')} and the tool blocked it, so what happened next says nothing about the app. ` + (local.length ? `${local.join(', ')} is on the local network or is not a web page; the tool blocks that unless the adapter lists the host by name in allowedHosts.` : `The adapter's allowedHosts did not include it; add it, or use ["*"] to follow links to any web site.`)); } }
 for (const r of results) { if (readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}).net_error) problems.push(`Run ${r.pid} at ${r.size} (#${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
 for (const c of grid.filter(c => c.error)) problems.push(`Screen "${c.screen}" could not be loaded at ${c.size}: ${c.error}.`);
 const firstRun = results.map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), null)).find(Boolean);

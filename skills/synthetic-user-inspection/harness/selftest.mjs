@@ -23,6 +23,14 @@ try {
   check('dialog is taller than a small laptop window', has('passenger-dialog', 'small-laptop', 'dialog-taller-than-window'));
   check('...but fits on a monitor', !has('passenger-dialog', 'monitor', 'dialog-taller-than-window'));
   check('phone shows small tap targets', has('search', 'phone', 'small-touch-target'));
+  const { navDecision } = await import('./lib.mjs');
+  const star = new Set(['*']), ok = u => navDecision(star, u).ok;
+  check('"*" allows a public web page', ok('https://example.com/a'));
+  check('"*" allows a public address that only looks private (172.32.x)', ok('http://172.32.0.1/'));
+  for (const u of ['http://127.0.0.1:3000/', 'http://localhost/', 'http://10.0.0.5/', 'http://192.168.1.1/', 'http://172.20.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'file:///etc/passwd', 'ftp://example.com/'])
+    check(`"*" blocks ${u}`, !ok(u));
+  check('a private host listed by name is allowed', navDecision(new Set(['*', 'localhost']), 'http://localhost:3000/').ok);
+  check('a named-hosts list blocks other sites', !navDecision(new Set(['example.com']), 'https://other.com/').ok);
   const rep = await run('report.mjs', [tmp, '--no-model']);
   check('report.html is built without a model', rep.c === 0 && fs.existsSync(path.join(tmp, 'report.html')));
 } catch (e) { console.error(e.message); failed++; }

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
-import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK } from './lib.mjs';
+import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
 import { SUI_HOME } from './env.mjs';
@@ -78,7 +78,6 @@ const checkMet = (check, url, text) => !check ? false : check.all ? check.all.ev
 // ---- run ----
 const allowed = new Set(adapter.safety?.allowedHosts ?? [new URL(startUrl).hostname]);
 const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s, 'i'));
-const PRIVATE = h => /^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i.test(h) || /^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h === '::1' || /^(fc|fd|fe80)/i.test(h);
 const dialogs = [], newPages = [], blockedNav = new Set();
 let toolStop = null, netStreak = 0;   // step where the tool's own rules or the network, not the app, stopped the run
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
@@ -88,13 +87,8 @@ async function start(cfg, url) {
   // Safety: the top-level page may only navigate to allowed hosts. Scripts, images and challenge widgets from other hosts load normally.
   await context.route('**/*', r => { try {
     const q = r.request(); if (!(q.isNavigationRequest() && q.frame().parentFrame() === null)) return r.continue();
-    const url = q.url(); if (url.startsWith('about:')) return r.continue();
-    const u = new URL(url), host = u.hostname.replace(/^\[|\]$/g, '');
-    const web = u.protocol === 'http:' || u.protocol === 'https:';
-    // Even with "*", only web pages and never the local network, unless that host is listed by name in the adapter.
-    const ok = web && (allowed.has(host) || (allowed.has('*') && !PRIVATE(host)));
-    if (ok) return r.continue();
-    blockedNav.add(web ? host : u.protocol); r.abort();
+    const d = navDecision(allowed, q.url()); if (d.ok) return r.continue();
+    blockedNav.add(d.blocked); r.abort();
   } catch { r.continue(); } });
   page = await context.newPage(); watch(page);
   context.on('page', p => { if (p !== page) { watch(p); newPages.push(p); } });

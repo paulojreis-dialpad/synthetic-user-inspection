@@ -1,6 +1,7 @@
 // sw doctor [URL] [--live] [--json]
 // Checks that everything needed to run is present and says, for each failure, what to do next.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium, webkit } from 'playwright';
@@ -23,7 +24,9 @@ if (proxy) add('network', 'info', 'A proxy is set in the environment; browsers s
 
 // ---- browsers ----
 const pwVersion = createRequire(import.meta.url)('playwright/package.json').version;
-const inCodexSandbox = !!process.env.CODEX_SANDBOX && !process.env.SUI_TRY_BROWSERS_IN_SANDBOX;
+// Codex sets CODEX_SANDBOX for commands it runs, and approving "run outside the sandbox" may not clear it. So also test the real thing: a sandbox cannot write to the home folder.
+const homeWritable = (() => { try { const f = path.join(os.homedir(), `.sui-probe-${process.pid}`); fs.writeFileSync(f, ''); fs.unlinkSync(f); return true; } catch { return false; } })();
+const inCodexSandbox = !!process.env.CODEX_SANDBOX && !homeWritable && !args.includes('--browsers') && !process.env.SUI_TRY_BROWSERS_IN_SANDBOX;
 const tries = inCodexSandbox ? [] : [
   ['bundled Chromium', () => chromium.launch()],
   ['installed Chrome', () => chromium.launch({ channel: 'chrome' })],
@@ -35,7 +38,7 @@ for (const [label, launch] of tries) {
   try { const b = await launch(); const p = await b.newPage(); await p.setContent('<title>x</title><h1>ok</h1>'); const shot = await p.screenshot(); await b.close(); if (shot.length > 500) { usable.push(label); add('browser', 'ok', `${label} starts and takes screenshots`); } }
   catch (e) { add('browser', label.includes('bundled') || label.includes('WebKit') ? 'info' : 'info', `${label}: not available (${String(e).split('\n')[0].replace(/^Error: browserType.launch: /, '').slice(0, 80)})`); }
 }
-if (inCodexSandbox) add('browser', 'fail', 'Running inside Codex\'s sandbox: browsers cannot start here (they crash, and macOS shows "quit unexpectedly" dialogs), so they were not tried', 'Run this command again outside the sandbox: ask Codex for permission to run it without the sandbox. Do the same for scan, sizes, copy, login and batch');
+if (inCodexSandbox) add('browser', 'fail', 'Running inside Codex\'s sandbox: browsers cannot start here (they crash, and macOS shows "quit unexpectedly" dialogs), so they were not tried', 'Run this command again outside the sandbox: ask Codex for permission to run it without the sandbox (do the same for scan, sizes, copy, login and batch). If you have already done that and still see this message, run: bin/sw doctor --browsers');
 else if (!usable.length) add('browser', 'fail', 'No browser can be started', 'Install Google Chrome or Microsoft Edge, or run: sw setup --browsers (downloads Chromium, about 150 MB)');
 else if (!usable.some(u => /Chromium|Chrome|Edge/.test(u))) add('browser', 'fail', 'Only WebKit works; desktop sizes need a Chromium-based browser', 'Install Google Chrome, or run: sw setup --browsers');
 else if (!usable.includes('WebKit (Safari engine)')) add('browser', 'info', 'WebKit is not installed; tablet and big-phone presets fall back to Chromium with mobile emulation', 'Optional: sw setup --browsers --webkit');
@@ -47,7 +50,9 @@ if (claude) { const v = await run(claude.path, ['--version'], { timeout: 15000 }
 else add('model', 'info', 'claude command not found');
 const codex = findCommand('codex');
 if (codex) { const v = await run(codex.path, ['--version'], { timeout: 15000 }); const l = await run(codex.path, ['login', 'status'], { timeout: 15000 });
-  const signed = /logged in/i.test(l.out + l.err); providers.push('codex'); add('model', signed ? 'ok' : 'warn', `codex command found (${v.out.trim()}), ${signed ? (l.out + l.err).trim().split('\n')[0] : 'not signed in'}${codex.onPath ? '' : '; at ' + codex.path + ', not on PATH'}`, signed ? undefined : 'Run: codex login'); }
+  const lines = (t) => t.split('\n').map(x => x.trim()).filter(Boolean);   // the command can print warnings of its own; pick the lines that matter
+  const ver = lines(v.out + v.err).find(x => /codex-cli/i.test(x)) || 'version unknown', status = lines(l.out + l.err).find(x => /logged in/i.test(x));
+  const signed = !!status && !/not logged in/i.test(status); providers.push('codex'); add('model', signed ? 'ok' : 'warn', `codex command found (${ver}), ${signed ? status : 'not signed in'}${codex.onPath ? '' : '; at ' + codex.path + ', not on PATH'}`, signed ? undefined : 'Run: codex login'); }
 else add('model', 'info', 'codex command not found');
 if (!providers.length) add('model', 'fail', 'No model command found: neither claude nor codex', 'Install Claude Code or Codex and sign in');
 

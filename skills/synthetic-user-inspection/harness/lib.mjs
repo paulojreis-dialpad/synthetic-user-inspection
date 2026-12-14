@@ -170,3 +170,12 @@ export async function snapshotAll(page) {
   for (const i of main.items) i.frame = i.frame || 0;
   return main;
 }
+
+// Which sites a run may navigate to. Even with "*", only web pages and never the local network, unless the adapter lists that host by name.
+export const isPrivateHost = h => /^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i.test(h) || /^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h === '::1' || /^(fc|fd|fe80)/i.test(h);
+export function navDecision(allowed, url) {
+  if (url.startsWith('about:')) return { ok: true };
+  let u; try { u = new URL(url); } catch { return { ok: false, blocked: 'unreadable address' }; }
+  const host = u.hostname.replace(/^\[|\]$/g, ''), web = u.protocol === 'http:' || u.protocol === 'https:';
+  return { ok: web && (allowed.has(host) || (allowed.has('*') && !isPrivateHost(host))), blocked: web ? host : u.protocol };
+}

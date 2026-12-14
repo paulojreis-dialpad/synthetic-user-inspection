@@ -1,7 +1,7 @@
 #!/bin/sh
 # sw: synthetic-user-inspection command. Finds Node (PATH, nvm, or a private copy), then runs a harness command.
 #   sw setup [--yes] [--browsers] [--webkit]   first-time setup: Node, dependencies, browser check
-#   sw doctor [URL] [--live] [--json]          check the machine, model commands and one URL
+#   sw doctor [URL] [--live] [--json] [--browsers]   check the machine, model commands and one URL
 #   sw install-skill --project DIR | --global  link the skill for Claude Code and Codex (nothing happens without one of these)
 #   sw walk|batch|sweep|serve|peek|login ...   see harness/*.mjs
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
