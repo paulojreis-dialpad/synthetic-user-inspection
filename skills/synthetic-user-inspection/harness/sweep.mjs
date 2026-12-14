@@ -22,7 +22,12 @@ for (const size of sizes) for (const zoom of zooms) {
       await settle(page, { first: true });
       let dismissed = [];
       if (!HUMAN_CHECK.test(page.url() + ' ' + await page.title() + ' ' + await page.evaluate(() => (document.body?.innerText || '').slice(0, 600)))) { dismissed = await dismissOverlays(page).catch(() => []); if (dismissed.length) await settle(page); }
-      const snap = await page.evaluate(pageSnapshot);
+      // Do not photograph a loading splash: wait (up to 20 s) until the app shows something to use, then clear any banner that arrived late.
+      let snap = await page.evaluate(pageSnapshot);
+      for (let k = 0; k < 20 && snap.items.length < 3 && snap.viewText.length < 200; k++) { await page.waitForTimeout(1000); snap = await page.evaluate(pageSnapshot); }
+      const sparse = snap.items.length < 3 && snap.viewText.length < 200;
+      if (sparse) throw new Error('the page still showed almost nothing after 20 seconds (a loading screen?), so no screenshot was kept');
+      if (!sparse && !HUMAN_CHECK.test(snap.viewText)) { const late = await dismissOverlays(page).catch(() => []); if (late.length) { dismissed = [...dismissed, ...late]; await settle(page); snap = await page.evaluate(pageSnapshot); } }
       if (HUMAN_CHECK.test(page.url() + ' ' + await page.title() + ' ' + snap.text.slice(0, 600))) throw new Error('a human check is shown instead of the page');
       const flags = layoutFlags(snap, size);
       const shot = `${s.id}__${size.name}__z${zoom}.png`;
