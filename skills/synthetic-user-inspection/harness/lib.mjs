@@ -203,6 +203,14 @@ export function navDecision(allowed, url) {
   return { ok: web && (allowed.has(host) || (allowed.has('*') && !isPrivateHost(host))), blocked: web ? host : u.protocol };
 }
 
+// Wait (default up to 15 s, SUI_LOAD_WAIT_MS overrides) until a page shows something a person could use, so a loading splash is never photographed.
+export async function waitUntilLoaded(page, snapshot, maxMs = Number(process.env.SUI_LOAD_WAIT_MS) || 15000) {
+  const sparse = s => s.items.length < 3 && s.viewText.length < 200;
+  let snap = await snapshot(); const t0 = Date.now();
+  while (sparse(snap) && Date.now() - t0 < maxMs) { await page.waitForTimeout(500); snap = await snapshot(); }
+  return { snap, loaded: !sparse(snap) };
+}
+
 // Scroll the way a person would: with the pointer over the open dialog if there is one (otherwise the middle of the window),
 // then report what actually moved, so "nothing more to see" can be told apart from "scrolled the wrong thing".
 export async function scrollLikeAPerson(page, dx, dy) {

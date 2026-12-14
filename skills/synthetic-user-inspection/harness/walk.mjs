@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
-import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision, scrollLikeAPerson } from './lib.mjs';
+import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision, scrollLikeAPerson, waitUntilLoaded } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
 import { SUI_HOME } from './env.mjs';
@@ -129,14 +129,14 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   // Do not photograph a loading splash: wait (up to 15 s) until the app shows something to use. Also after a step that sent the page back to a near-empty screen.
   let snap = await snapshotAll(page);
   if (step === 1 || (prevItems >= 10 && snap.items.length < 3)) {
-    for (let k = 0; k < 15 && snap.items.length < 3 && snap.viewText.length < 200; k++) { await page.waitForTimeout(1000); snap = await snapshotAll(page); }
-    if (snap.items.length < 3 && snap.viewText.length < 200) entry0note = 'the page still showed almost nothing after 15 seconds (a loading screen?)';
+    const lw = await waitUntilLoaded(page, () => snapshotAll(page)); snap = lw.snap;
+    if (!lw.loaded) entry0note = 'the page still showed almost nothing after the wait (a loading screen?)';
   }
   prevItems = snap.items.length;
   const hash = stateHash(snap);
   const shot = `steps/${String(step).padStart(2, '0')}.png`;
   await page.screenshot({ path: path.join(out, shot) });
-  const entry = { step, ...(entry0note ? { loading_note: entry0note } : {}), url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
+  const entry = { step, items: snap.items.length, text_len: snap.viewText.length, ...(entry0note ? { loading_note: entry0note } : {}), url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
 
   let p;
   try {

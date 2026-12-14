@@ -50,6 +50,10 @@ Show progress as people and sizes ("person 2 of 4, size 3 of 5"), never as time.
 
 Both build a `report.html` and print its path.
 
+## Before you hand over a report
+
+Open `report.html` (or its screenshots) and look at them yourself: the "Screens by size" grid and the screenshot under each issue. A screenshot must show the real app (not a loading screen, a blank page or a sign-in wall) and must show what its issue describes. Say in your reply that you looked, and list anything you could not check. If something is wrong, say so plainly and rebuild with `bin/sw report <run folder>` or re-run; never hand over a report you have not looked at. The tool lints for blank screenshots and lists them under "Problems with the tool itself", so read that list too.
+
 ## Rules
 
 - Output is hypotheses for a designer to check with real people. No scores, no pass or fail, no "% of users".

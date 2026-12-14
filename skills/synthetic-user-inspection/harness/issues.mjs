@@ -54,7 +54,7 @@ export function collect(runDir) {
     for (const s of steps) {
       if (stop !== null && s.step >= stop) continue;
       const p = s.probe || {}, res = s.result || '';
-      if (s.disabled) continue;   // a greyed-out control is the app saying 'not yet', not a stumble
+      if (s.disabled || s.loading_note) continue;   // a loading screen says nothing about the app   // a greyed-out control is the app saying 'not yet', not a stumble
       if (p.confusion === 'slight' || p.confusion === 'very' || (p.confidence && p.confidence <= 2) || /nothing visible matched|no control on the screen matched|could not|no longer on the page|blocked/i.test(res))
         out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id], maybeTool: !!s.miss || /could not/.test(res) });
     }

@@ -60,6 +60,15 @@ try {
     await pg2.context().browser().close();
     await b.close();
   }
+  {  // a slow app: the splash must not be photographed; an app stuck on its splash must give an error, not a screenshot
+    const sf = path.join(here, '../fixtures/splash'); const s2 = spawn(process.execPath, [path.join(here, 'serve.mjs'), sf, '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const b2 = await new Promise(r => s2.stdout.once('data', d => r(String(d).trim()))); const t2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-splash-'));
+    process.env.SUI_LOAD_WAIT_MS = '6000'; await run('sweep.mjs', ['--screens', path.join(sf, 'screens.json'), '--out', t2, '--base', b2, '--sizes', 'small-laptop']); delete process.env.SUI_LOAD_WAIT_MS;
+    const g2 = JSON.parse(fs.readFileSync(path.join(t2, 'size-grid.json'), 'utf8')); const slow = g2.find(c => c.screen === 'slow'), stuck = g2.find(c => c.screen === 'stuck');
+    check('a slow-loading app is photographed after it has loaded, not on its splash', !!slow && !slow.error && /Open sound settings/.test((slow.controlNames || []).join(' ')));
+    check('an app stuck on its splash gives an error and no screenshot', !!stuck && !!stuck.error && !stuck.shot);
+    s2.kill(); fs.rmSync(t2, { recursive: true, force: true });
+  }
   const rep = await run('report.mjs', [tmp, '--no-model']);
   check('report.html is built without a model', rep.c === 0 && fs.existsSync(path.join(tmp, 'report.html')));
 } catch (e) { console.error(e.message); failed++; }
