@@ -3,9 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { chromium, webkit } from 'playwright';
-import { SUI_HOME, findCommand, run, diskFreeGB } from './env.mjs';
+import { SUI_HOME, findCommand, run, diskFreeGB, depsModules } from './env.mjs';
 import { HUMAN_CHECK } from './lib.mjs';
 
 const args = process.argv.slice(2);
@@ -23,7 +22,7 @@ const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.
 if (proxy) add('network', 'info', 'A proxy is set in the environment; browsers started by this tool do not use it automatically', 'If pages fail to load, set the proxy in the adapter');
 
 // ---- browsers ----
-const pwVersion = createRequire(import.meta.url)('playwright/package.json').version;
+const pwVersion = JSON.parse(fs.readFileSync(path.join(depsModules(), 'playwright/package.json'), 'utf8')).version;
 // Codex sets CODEX_SANDBOX for commands it runs, and approving "run outside the sandbox" may not clear it. So also test the real thing: a sandbox cannot write to the home folder.
 const homeWritable = (() => { try { const f = path.join(os.homedir(), `.sui-probe-${process.pid}`); fs.writeFileSync(f, ''); fs.unlinkSync(f); return true; } catch { return false; } })();
 const inCodexSandbox = !!process.env.CODEX_SANDBOX && !homeWritable && !args.includes('--browsers') && !process.env.SUI_TRY_BROWSERS_IN_SANDBOX;

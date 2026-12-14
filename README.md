@@ -31,7 +31,7 @@ In Claude Code you can also install it as a plugin:
 /plugin install synthetic-user-inspection@synthetic-user-inspection
 ```
 
-Restart your agent after installing. The first time you use the skill, dependencies install themselves (Playwright and a YAML reader, about 20 MB). The agent also runs `bin/sw setup` for the Node and browser checks, and that asks before downloading anything big. To do it yourself, run `bin/sw setup` and then `bin/sw doctor --live` from the installed folder, for example `.claude/skills/synthetic-user-inspection/` or `.agents/skills/synthetic-user-inspection/`. After `npx skills update` the dependencies reinstall themselves on the next use, because they live inside the skill folder.
+Restart your agent after installing. The first time you use the skill, dependencies install themselves (Playwright and a YAML reader, about 20 MB). The agent also runs `bin/sw setup` for the Node and browser checks, and that asks before downloading anything big. To do it yourself, run `bin/sw setup` and then `bin/sw doctor --live` from the installed folder, for example `.claude/skills/synthetic-user-inspection/` or `.agents/skills/synthetic-user-inspection/`. The dependencies live in `~/.synthetic-user-inspection/deps` (or `$SUI_HOME/deps`), outside the skill folder, so updating the skill leaves them alone and the installed folder stays unmodified.
 
 Without npm, clone the repository and link the skill yourself:
 

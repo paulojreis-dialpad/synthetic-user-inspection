@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 export const HOME = os.homedir();
+import { fileURLToPath } from 'node:url';
 export const SUI_HOME = path.resolve((process.env.SUI_HOME || path.join(HOME, '.synthetic-user-inspection')).replace(/^~(?=$|\/)/, HOME));
 const isWin = process.platform === 'win32';
 
@@ -56,7 +57,8 @@ export function run(cmd, args, { timeout = 30000, input, cwd, env = {} } = {}) {
   return new Promise(resolve => {
     const binDir = path.dirname(cmd);
     const PATH = [binDir, path.dirname(process.execPath), process.env.PATH || ''].join(path.delimiter);
-    const p = spawn(cmd, args, { cwd, env: { ...process.env, PATH, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const NODE_OPTIONS = (process.env.NODE_OPTIONS || '').replace(/--import\s+"?[^"]*harness\/register\.mjs"?/g, '').trim();   // our loader is for our scripts, not for the model commands
+    const p = spawn(cmd, args, { cwd, env: { ...process.env, PATH, NODE_OPTIONS, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', done = false;
     const t = setTimeout(() => { if (!done) { done = true; p.kill('SIGKILL'); resolve({ code: null, out, err, timedOut: true }); } }, timeout);
     p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
@@ -69,3 +71,7 @@ export function run(cmd, args, { timeout = 30000, input, cwd, env = {} } = {}) {
 export function diskFreeGB(dir = HOME) {
   try { const s = fs.statfsSync(dir); return Math.round(s.bavail * s.bsize / 1e9 * 10) / 10; } catch { return null; }
 }
+
+// Folder holding the npm packages: next to the harness (development) or in the run-data folder (installed skill).
+export const HARNESS_DIR = path.dirname(fileURLToPath(import.meta.url));
+export function depsModules() { const local = path.join(HARNESS_DIR, 'node_modules'); return fs.existsSync(path.join(local, 'playwright')) ? local : path.join(SUI_HOME, 'deps', 'node_modules'); }

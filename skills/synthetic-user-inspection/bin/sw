@@ -34,11 +34,18 @@ fetch_node() {
   echo "Node $V installed in $SUI_HOME/node (checksum verified)."
 }
 
-# The two npm packages the tool needs (Playwright and a YAML reader) install themselves on first use.
+# The two npm packages the tool needs (Playwright and a YAML reader). They live in the run-data folder, not in the skill folder,
+# so an installed skill stays exactly as the installer wrote it and survives `skills update`. A development checkout with
+# harness/node_modules is used as it is.
 ensure_deps() {
   [ -d "$HERE/harness/node_modules/playwright" ] && [ -d "$HERE/harness/node_modules/yaml" ] && return 0
-  echo "First run: installing dependencies (Playwright and yaml, about 20 MB, one time)..." >&2
-  (cd "$HERE/harness" && PATH="$1:$PATH" npm install --ignore-scripts --no-audit --no-fund --loglevel=error) >&2 || { echo "Dependency install failed. Possible causes: no network (inside Codex's sandbox, ask for permission to run outside it), npm registry settings, or a read-only skill folder." >&2; exit 1; }
+  D="$SUI_HOME/deps"; mkdir -p "$D"
+  H="$(cat "$HERE/harness/package.json" "$HERE/harness/package-lock.json" 2>/dev/null | cksum)"
+  [ "$(cat "$D/.pkg" 2>/dev/null)" = "$H" ] && [ -d "$D/node_modules/playwright" ] && [ -d "$D/node_modules/yaml" ] && return 0
+  echo "First run: installing dependencies (Playwright and yaml, about 20 MB, one time) into $D ..." >&2
+  cp "$HERE/harness/package.json" "$D/package.json"; cp "$HERE/harness/package-lock.json" "$D/package-lock.json" 2>/dev/null
+  (cd "$D" && PATH="$1:$PATH" npm install --ignore-scripts --no-audit --no-fund --loglevel=error) >&2 || { echo "Dependency install failed. Possible causes: no network (inside Codex's sandbox, ask for permission to run outside it) or npm registry settings." >&2; exit 1; }
+  echo "$H" > "$D/.pkg"
 }
 cmd="$1"; [ -n "$cmd" ] && shift
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "Every command takes --help."; }
@@ -73,10 +80,12 @@ if [ "$cmd" = "setup" ]; then
   [ -z "$NODE" ] && exit 1
   NODEDIR="$(dirname "$NODE")"
   ensure_deps "$NODEDIR"
+  export NODE_OPTIONS="--import \"$HERE/harness/register.mjs\" ${NODE_OPTIONS:-}"
   exec "$NODE" "$HERE/harness/setup.mjs" "$@"
 fi
 
 [ -f "$HERE/harness/$cmd.mjs" ] || { echo "Unknown command: $cmd. Run: sw --help"; exit 1; }
 [ -z "$NODE" ] && { echo "Node 20+ not found. Run: sw setup"; exit 1; }
 ensure_deps "$(dirname "$NODE")"
+export NODE_OPTIONS="--import \"$HERE/harness/register.mjs\" ${NODE_OPTIONS:-}"
 exec "$NODE" "$HERE/harness/$cmd.mjs" "$@"

@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import readline from 'node:readline/promises';
 import path from 'node:path';
+import { depsModules } from './env.mjs';
 import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2), yes = args.includes('--yes');
@@ -18,7 +19,7 @@ if (need.length) {
   console.log(`or download ${need.join(' and ')} from the Playwright project (about ${need.includes('webkit') ? '250' : '150'} MB, stored in the Playwright cache folder).`);
   let go = yes;
   if (!go && process.stdin.isTTY) { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); go = /^y/i.test(await rl.question('Download now? [y/N] ')); rl.close(); }
-  if (go) { const r = spawnSync(process.execPath, [path.join(here, 'node_modules/playwright/cli.js'), 'install', ...need], { stdio: 'inherit' }); if (r.status !== 0) console.log('Download failed. Check your network or proxy, or install Google Chrome instead.'); }
+  if (go) { const r = spawnSync(process.execPath, [path.join(depsModules(), 'playwright/cli.js'), 'install', ...need], { stdio: 'inherit' }); if (r.status !== 0) console.log('Download failed. Check your network or proxy, or install Google Chrome instead.'); }
   else console.log(`Skipped. To download later: sw setup --yes${need.includes('webkit') ? ' --webkit' : ''}`);
 }
 spawnSync(process.execPath, [path.join(here, 'doctor.mjs')], { stdio: 'inherit' });

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 // Runs a whole test: personas x runs x sizes in parallel, then the size sweep over the screens the runs visited.
 // node batch.mjs --test test.yaml --out DIR [--concurrency 3]
 // test.yaml: { test: { adapter, task, personas: [files], runs: 5, sizes: [names], sweep_sizes: [names], zoom: [1], model, exec_model, base } }
@@ -8,7 +9,7 @@ const dir = path.dirname(testFile), rel = p => path.resolve(dir, p);
 let out = path.resolve(arg('out', path.join(dir, 'runs', new Date().toISOString().slice(0, 19).replace(/[-:T]/g, ''))));
 if (!arg('out')) { const base0 = out; for (let k = 2; fs.existsSync(out); k++) out = `${base0}-${k}`; }   // two batches in the same second get separate folders
 fs.mkdirSync(out, { recursive: true });
-let conc = Number(arg('concurrency', 3)); const here = path.dirname(new URL(import.meta.url).pathname);
+let conc = Number(arg('concurrency', 3)); const here = path.dirname(fileURLToPath(import.meta.url));
 const sizes = t.sizes ?? ['small-laptop'];
 const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;
 if (adapterCfg.browser?.profile) conc = 1;   // a saved browser profile can only be open once at a time

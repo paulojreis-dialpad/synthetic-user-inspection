@@ -1,10 +1,11 @@
+import { fileURLToPath } from 'node:url';
 // sw sizes URL / sw copy URL: the short paths. No wizard, no persona: screens at chosen sizes (and wording), then the report.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { SUI_HOME } from './env.mjs';
 
-const run = (file, args) => new Promise(res => { const p = spawn(process.execPath, [path.join(path.dirname(new URL(import.meta.url).pathname), file), ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o })); });
+const run = (file, args) => new Promise(res => { const p = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), file), ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o })); });
 export async function quick(mode) {
   const args = process.argv.slice(2); const arg = (k, d) => { const i = args.indexOf('--' + k); return i > -1 ? args[i + 1] : d; };
   const url = args.find(a => /^https?:\/\//.test(a));
