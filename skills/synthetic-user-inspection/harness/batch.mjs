@@ -17,6 +17,8 @@ const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;
 const profileSrc = adapterCfg.browser?.profile ? adapterCfg.browser.profile.replace(/^~/, process.env.HOME) : null;
 // A saved browser profile can only be open once at a time, so each parallel worker gets its own copy of it (signed-in session included).
 if (profileSrc && !process.argv.includes('--concurrency')) conc = 1;
+// adapter.reset: a command run before every walkthrough to put the app's data back to a known start (for tasks that change settings). Runs share the account, so they go one at a time.
+if (adapterCfg.reset) conc = 1;
 const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
 const cloneProfile = n => { const dst = cloneDir(n); fs.cpSync(profileSrc, dst, { recursive: true, filter: f => !/(^|\/)(Singleton\w*|lockfile|Cache|Code Cache|GPUCache|Service Worker)$/.test(f) }); return dst; };
 const jobs = [];
@@ -39,6 +41,8 @@ async function worker(wn) {
     const a = [path.join(here, 'walk.mjs'), '--persona', j.pf, '--task', rel(t.task), '--adapter', rel(t.adapter), '--size', j.size, '--out', d]; if (wprofile) a.push('--profile', wprofile);
     if (t.provider) a.push('--provider', t.provider); if (t.model) a.push('--model', t.model); if (t.exec_model) a.push('--exec-model', t.exec_model); if (t.base) a.push('--base', t.base);
     const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`);
+    if (adapterCfg.reset) { const rr = await new Promise(res => { const p = spawn('sh', ['-c', adapterCfg.reset], { env: { ...process.env, SUI_PROFILE: profileSrc || '', SUI_BASE: t.base || adapterCfg.start?.base || '' }, stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o })); });
+      console.log(`[reset] ${rr.c === 0 ? 'ok' : 'FAILED'}: ${rr.o.trim().split('\n').pop().slice(0, 160)}`); if (rr.c !== 0) { results.push({ ...j, outcome: 'error', error: 'the reset command failed: ' + rr.o.slice(-200) }); done++; live.delete(id); continue; } }
     const r = await sh(a); live.delete(id); done++; let run; try { run = JSON.parse(fs.readFileSync(path.join(d, 'run.json'), 'utf8')); } catch { run = { outcome: 'error', error: r.o.slice(-300) }; }
     results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
 }

@@ -164,8 +164,10 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     await page.goBack().catch(() => {}); result = 'went back';
   } else {
     // Controls on screen first, and not hidden under a banner or dialog, so long pages do not crowd out what is visible.
-    const ordered = [...snap.items.filter(i => i.inView && !i.covered), ...snap.items.filter(i => !i.inView)];
-    const items = ordered.slice(0, 150).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
+    const inDlg = snap.items.filter(i => i.inDialog);   // an open dialog: its controls first, including those below its fold
+    const rest = snap.items.filter(i => !i.inDialog);
+    const ordered = [...inDlg, ...rest.filter(i => i.inView && !i.covered), ...rest.filter(i => !i.inView)];
+    const items = ordered.slice(0, 250).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
     let ex;
     try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe person said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
     catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }

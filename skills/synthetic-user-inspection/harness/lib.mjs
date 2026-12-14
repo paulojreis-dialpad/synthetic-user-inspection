@@ -93,6 +93,9 @@ export function pageSnapshot(opts = {}) {
     const wrap = el.closest('label'); if (wrap && el.tagName !== 'BUTTON') return wrap.innerText.trim();
     return (el.innerText || el.value || el.placeholder || el.title || '').trim().replace(/\s+/g, ' ');
   };
+  // The open dialog (if any): its controls are what the person is working with, even those below its fold.
+  const dlgCands = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],[class*=modal i]')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 150 && r.height > 100 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' && r.width * r.height < vw * vh * 0.97; });
+  const dlg = dlgCands.reverse().find(e => !dlgCands.some(o => o !== e && e.contains(o))) || dlgCands[0] || null;
   let els = deepAll(document, sel).filter(visible);
   // Clickable things without a role (cards, custom buttons): outermost element showing a pointer cursor.
   const have = new Set(els);
@@ -109,7 +112,7 @@ export function pageSnapshot(opts = {}) {
     let covered = false;
     if (inView) { try { const top = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); covered = !!top && !(top === el || el.contains(top) || top.contains(el)); } catch {} }
     return {
-      id: n, tag: el.tagName.toLowerCase(), target: { w: Math.round(tr.width), h: Math.round(tr.height) }, type: el.getAttribute('type') || '',
+      id: n, inDialog: !!dlg && dlg.contains(el), tag: el.tagName.toLowerCase(), target: { w: Math.round(tr.width), h: Math.round(tr.height) }, type: el.getAttribute('type') || '',
       role: el.getAttribute('role') || '', name: nameOf(el).slice(0, 120),
       near: [...(el.parentElement?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').slice(0, 40),
       hasName: /[\p{L}\p{N}]/u.test(nameOf(el)), placeholder: el.getAttribute('placeholder') || '',
