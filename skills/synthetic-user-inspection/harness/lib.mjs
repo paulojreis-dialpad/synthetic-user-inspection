@@ -70,6 +70,7 @@ export function pageSnapshot(opts = {}) {
       const lab = el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)); if (!lab) return false;
       const lr = lab.getBoundingClientRect(); return lr.width > 0 && lr.height > 0 && getComputedStyle(lab).visibility !== 'hidden' && getComputedStyle(lab).display !== 'none';
     }
+    if (el.type === 'range' && cs.opacity === '0' && r.width > 20 && r.height > 8) return cs.visibility !== 'hidden' && cs.display !== 'none';   // a transparent range input laid over a drawn track is the slider
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0';
   };
   const stateOf = el => {

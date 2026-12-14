@@ -46,12 +46,14 @@ try {
       <label style="position:absolute;top:70px;left:10px"><input type=checkbox checked> Meetings</label>
       <button disabled style="position:absolute;top:100px;left:10px">Save Changes</button>
       <div role=slider aria-valuenow=40 aria-valuemin=0 aria-valuemax=100 aria-label="Volume" tabindex=0 style="position:absolute;top:140px;left:10px;width:200px;height:20px;background:#ccc"></div>
+      <div style="position:absolute;top:170px;left:10px;width:300px"><div style="height:4px;background:#ccc"></div><input type=range class=thumb value=100 aria-label="" style="opacity:0;position:absolute;top:0;left:0;width:300px;height:20px"></div>
       <div style="position:fixed;inset:0;background:rgba(0,0,0,.5)"></div>
       <div role=dialog style="position:fixed;top:200px;left:300px;width:300px;height:200px;overflow:auto;background:#fff"><div style="height:900px">Dialog text</div></div></body>`);
     const sn = await pg2.evaluate(pageSnapshot); const by = n => sn.items.find(i => i.name === n);
     check('control state is reported (unchecked, checked, disabled)', /unchecked/.test(by('Calls')?.state || '') && /^checked/.test(by('Meetings')?.state || '') && /disabled/.test(by('Save Changes')?.state || ''));
     check('an invisible checkbox input is offered through its label', !!by('Calls') && by('Calls').box.w > 20);
     check('a custom slider is listed with its value', /slider at 40/.test(by('Volume')?.state || ''));
+    check('a transparent range input over a drawn track is listed as a slider', sn.items.some(i => i.type === 'range' && /slider at 100/.test(i.state)));
     check('a scrolling dialog is reported as having more below', sn.scrollAreas.some(a => a.moreBelow > 100));
     check('text behind a dialog or scrim is not listed as visible', !/Behind text/.test(sn.viewText) && /Dialog text/.test(sn.viewText));
     await pg2.context().browser().close();
