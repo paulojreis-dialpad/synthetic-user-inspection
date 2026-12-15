@@ -30,7 +30,7 @@ for (const tf of testFiles) { const tt = readT(tf);
     people.push({ pf, pid }); } }
 for (const { pf, pid } of people) for (const size of sizes) for (let r = 1; r <= (t.runs ?? 5); r++) jobs.push({ pf, pid, size, r });
 const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => { o += d; for (const l of String(d).split('\n')) if (/HUMAN CHECK/.test(l)) console.log(l.trim()); }); p.on('close', c => res({ c, o })); });
-let next = 0, done = 0; const results = [];
+let next = 0, done = 0, resetFails = 0; const results = [];
 const live = new Map();   // runs in progress, for the heartbeat
 const beat = setInterval(() => { if (!live.size) return; const parts = [...live.keys()].map(id => { let n = 0; try { n = fs.readdirSync(path.join(out, 'runs', id, 'steps')).filter(f => /^\d+\.png$/.test(f)).length; } catch {} return `${id.replace('__', ' ').replace('__', ' ')} (step ${n})`; }); console.log(`... working: ${parts.join(', ')}`); }, 30000);
 const pids = people.map(x => x.pid), szs = sizes;
@@ -42,7 +42,8 @@ async function worker(wn) {
     if (t.provider) a.push('--provider', t.provider); if (t.model) a.push('--model', t.model); if (t.exec_model) a.push('--exec-model', t.exec_model); if (t.base) a.push('--base', t.base);
     const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`);
     if (adapterCfg.reset) { const rr = await new Promise(res => { const p = spawn('sh', ['-c', adapterCfg.reset], { env: { ...process.env, SUI_PROFILE: profileSrc || '', SUI_BASE: t.base || adapterCfg.start?.base || '' }, stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o })); });
-      console.log(`[reset] ${rr.c === 0 ? 'ok' : 'FAILED'}: ${rr.o.trim().split('\n').pop().slice(0, 160)}`); if (rr.c !== 0) { results.push({ ...j, outcome: 'error', error: 'the reset command failed: ' + rr.o.slice(-200) }); done++; live.delete(id); continue; } }
+      console.log(`[reset] ${rr.c === 0 ? 'ok' : 'FAILED'}: ${rr.o.trim().split('\n').pop().slice(0, 160)}`); if (rr.c !== 0 && ++resetFails >= 2) { console.log('STOPPED: the reset command failed twice in a row, so the app or the reset is broken and no walkthrough was run. Check that the app loads (is its local server running?), then run again. Last output: ' + rr.o.trim().split('\n').slice(-3).join(' ').slice(0, 300)); process.exit(3); }
+      if (rr.c === 0) resetFails = 0; if (rr.c !== 0) { results.push({ ...j, outcome: 'error', error: 'the reset command failed: ' + rr.o.slice(-200) }); done++; live.delete(id); continue; } }
     const r = await sh(a); live.delete(id); done++; let run; try { run = JSON.parse(fs.readFileSync(path.join(d, 'run.json'), 'utf8')); } catch { run = { outcome: 'error', error: r.o.slice(-300) }; }
     results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
 }
