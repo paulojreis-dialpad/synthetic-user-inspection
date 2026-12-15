@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+Wording: output now speaks of synthetic personas, never of people or users, and says plainly that real users must confirm every hypothesis.
 Repeats: the wizard asks how many repeats per person and size (default 5); the report shows "N claimed done, M gave up (K repeats)" and flags repeats that disagreed.
 The simulated person can now drag sliders, hover and press keys; scrolls act on the open dialog and report what moved; control state (checked, disabled) is shown; the control picker also sees the screenshot.
 Screenshots: the tool waits for the app to load (including a splash hiding the app) before photographing, keeps no screenshot of a page that stays empty, checks that each issue's screenshot shows it, and lists blank screenshots as tool problems.

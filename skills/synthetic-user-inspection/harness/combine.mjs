@@ -1,5 +1,5 @@
 // sw combine RUN_FOLDER... [--out DIR] [--no-report] [--provider claude|codex]
-// Merges runs that were made separately (one person each) into one folder and builds one report for all of them.
+// Merges runs that were made separately (one persona each) into one folder and builds one report for all of them.
 import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import YAML from 'yaml';
 const args = process.argv.slice(2);
 const oi = args.indexOf('--out'), pi = args.indexOf('--provider');

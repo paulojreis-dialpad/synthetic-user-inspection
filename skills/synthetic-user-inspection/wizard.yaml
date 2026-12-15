@@ -6,20 +6,20 @@ version: 1
 steps:
   - id: link
     title: The link
-    intro: "Which page or app should we look at? Paste the link to the screen where the person starts."
-    after: "Run `sw scan <url>` and tell the person, in a sentence or two, what it found: reachable or not, any sign-in or human check, and the main labels. If a sign-in or human check is shown, explain they will be asked to handle it in a browser window (`sw login`); never try to get past it."
+    intro: "Which page or app should we look at? Paste the link to the screen where the synthetic persona starts."
+    after: "Run `sw scan <url>` and tell the person running the skill, in a sentence or two, what it found: reachable or not, any sign-in or human check, and the main labels. If a sign-in or human check is shown, explain that they will be asked to handle it in a browser window (`sw login`); never try to get past it."
     fields:
       - { id: url, ask: "The link", kind: text, required: true }
 
   - id: flow
     title: The flow to test
-    intro: "What is the person trying to do? One flow for now."
+    intro: "What is the persona trying to do? One flow for now."
     fields:
       - id: goal
         ask: "What do they want to get done, in their own words?"
         kind: text
         required: true
-        hint: "Describe the goal, not the buttons: 'Make sure calls to Sales go to voicemail after 6pm', not 'Open Settings and click Routing'. Avoid naming labels that appear on screen."
+        hint: "Describe the persona's goal, not the buttons: 'Make sure calls to Sales go to voicemail after 6pm', not 'Open Settings and click Routing'. Avoid naming labels that appear on screen."
       - id: start
         ask: "Where does the flow start?"
         kind: text
@@ -27,16 +27,16 @@ steps:
       - id: done_when
         ask: "How will we know they got there?"
         kind: choice
-        options: [ "A page address contains some text", "Some text appears on the page", "No automatic check: the person decides when done" ]
-        default: "No automatic check: the person decides when done"
+        options: [ "A page address contains some text", "Some text appears on the page", "No automatic check: the persona decides when done" ]
+        default: "No automatic check: the persona decides when done"
         hint: "Propose a concrete check from the scan if you can (for example the address of the results page). Then ask for the value."
       - { id: done_value, ask: "The text to look for", kind: text, required_if: "done_when is not the no-check option" }
 
   - id: who
-    title: Who they are
-    intro: "Describe the person. Pick a saved person with `sw personas`, or build one."
+    title: Who the persona is
+    intro: "Describe the persona. Pick a saved persona with `sw personas`, or build one."
     fields:
-      - { id: saved_persona, ask: "Use a saved person?", kind: choice, options_from: "sw personas", optional: true }
+      - { id: saved_persona, ask: "Use a saved persona?", kind: choice, options_from: "sw personas", optional: true }
       - { id: role, ask: "Their job or role, in a sentence", kind: text, required: true, hint: "Concrete beats vague: 'Office manager at a 40-person company who runs the phone system on the side', not 'busy admin'." }
       - { id: frequency, ask: "How often do they do this kind of thing?", kind: choice, options: [ "First time", "A few times a year", "Monthly", "Weekly", "Daily" ], default: "A few times a year" }
       - { id: experience, ask: "Experience with this kind of product", kind: choice, options: [ "New to this kind of tool", "Has used similar tools", "Expert" ], default: "Has used similar tools" }
@@ -45,15 +45,15 @@ steps:
       - { id: avoids, ask: "What do they avoid?", kind: multi, options: [ "Anything that looks destructive", "Settings and configuration", "Anything asking for an account", "Words they don't understand", "Nothing in particular" ], default: [ "Nothing in particular" ] }
 
   - id: knows
-    title: What they know and don't
+    title: What the persona knows and doesn't
     intro: "The words and ideas on these screens. Offer the candidate terms from the scan a few at a time."
     fields:
       - { id: unknown, ask: "Words or ideas they have NOT seen before or would not recognise", kind: list, recommended: true, hint: "Use the exact text as it appears on screen. Offer up to 4 candidates from the scan at a time; 1 to 6 is typical." }
-      - { id: wrong_ideas, ask: "Anything they believe it means that is different from what it means?", kind: map, optional: true, hint: "term: what they think it means" }
+      - { id: wrong_ideas, ask: "Anything the persona believes it means that is different from what it means?", kind: map, optional: true, hint: "term: what the persona thinks it means" }
       - { id: known, ask: "What they do know that helps here", kind: list, optional: true, hint: "Concepts, other products, or terms: 'departments', 'call forwarding on a mobile phone'." }
 
   - id: environment
-    title: Where they use it
+    title: Where the persona uses it
     intro: "Screen sizes and settings for this test."
     fields:
       - { id: sizes, ask: "Which screen sizes?", kind: multi, options_from: "presets", default: [ small-laptop, phone ], hint: "Presets: phone, big-phone, tablet, small-laptop, laptop, big-laptop, monitor, large-monitor, half-window. Designs are often made on large monitors; real use is often a small laptop." }
@@ -61,7 +61,7 @@ steps:
 
   - id: context
     title: Context
-    intro: "The situation they are in."
+    intro: "The situation the persona is in."
     fields:
       - { id: why, ask: "Why are they doing this now?", kind: text, required: true }
       - { id: time, ask: "How much time do they have?", kind: choice, options: [ "A quick glance", "A few minutes", "No rush" ], default: "A few minutes" }
@@ -69,8 +69,8 @@ steps:
 
   - id: review
     title: Review and run
-    intro: "Show a short summary of the person and the test, then ask for the go-ahead."
+    intro: "Show a short summary of the persona and the test, then ask for the go-ahead."
     fields:
       - { id: checks, ask: "Which checks?", kind: multi, options: [ "sizes", "copy", "walkthrough" ], default: [ "sizes", "copy", "walkthrough" ] }
-      - { id: runs, ask: "How many repeats of each person at each size?", kind: choice, options: [ "1", "3", "5", "10" ], default: "5", hint: "Repeats show how consistent a finding is, not how many real people would hit it. Each repeat costs about 10 cents of plan usage and a minute. 5 is a good default; use 10 or more to check that a fix works." }
-      - { id: save_persona, ask: "Save this person for next time?", kind: choice, options: [ "yes", "no" ], default: "yes" }
+      - { id: runs, ask: "How many repeats of each persona at each size?", kind: choice, options: [ "1", "3", "5", "10" ], default: "5", hint: "Repeats show how consistent a finding is across runs, not how many real users would hit it. Each repeat costs about 10 cents of plan usage and a minute. 5 is a good default; use 10 or more to check that a fix works." }
+      - { id: save_persona, ask: "Save this persona for next time?", kind: choice, options: [ "yes", "no" ], default: "yes" }

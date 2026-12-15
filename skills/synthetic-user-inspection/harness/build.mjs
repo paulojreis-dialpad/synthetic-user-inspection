@@ -33,7 +33,7 @@ const sc = a.flow.done_when === NO_CHECK || !a.flow.done_value ? undefined : /ad
 write('task.yaml', { task: { id: slug(a.flow.goal).slice(0, 30), goal: a.flow.goal, start: { url: new URL(startUrl).pathname + new URL(startUrl).search }, ...(sc ? { success_check: sc } : {}), budget: { max_steps: 25, max_backtracks: 4 } } });
 
 const profile = (scan.signInNeeded || scan.humanCheck) ? { browser: { profile: `~/.synthetic-user-inspection/profiles/${slug(u.hostname)}`, headless: false } } : {};
-// allowedHosts ['*'] (read-only): the person may follow links to other sites; sign-in, buying and deleting stay blocked below
+// allowedHosts ['*'] (read-only): the persona may follow links to other sites; sign-in, buying and deleting stay blocked below
 write('adapter.yaml', { adapter: { id: slug(u.hostname), start: { base: u.origin, url: u.pathname + u.search }, ...profile,
   safety: { allowedHosts: ['*', u.hostname], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
 fs.writeFileSync(path.join(dir, 'screens.json'), JSON.stringify([{ id: 'start', url: u.pathname + u.search }], null, 1));

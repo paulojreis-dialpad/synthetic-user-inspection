@@ -4,14 +4,14 @@ Draft v3.1, 2026-12-11, trimmed to what the MVP needs.
 
 ## What it is
 
-A skill that runs a described person through a task on a web app, checks the screens at common window sizes, and reads the copy. It hands back a prioritised list of issues for a designer to look at. It is best-effort and never replaces testing with real people; every report says so.
+A skill that runs a synthetic persona (a language model role-playing a described person) through a task on a web app, checks the screens at common window sizes, and reads the copy. It hands back a prioritised list of hypotheses for a designer to check with real users. It is best-effort, not research, and never replaces testing with real users; every report says so.
 
 ## Agent-agnostic by design
 
 Everything that matters lives in a command-line tool, `sw`, that any agent with a shell can run. The skill text is plain instructions that any agent can follow.
 
-- The tool does all model calls itself (persona, control picker, copy review, review pass) through a provider layer, so the host agent needs no image support and no subagents. The persona never runs inside the host agent.
-- Providers in the MVP: the `claude` command and the `codex` command, each using the person's own plan (no API keys).
+- The tool does all model calls itself (synthetic persona, control picker, copy review, review pass) through a provider layer, so the host agent needs no image support and no subagents. The synthetic persona never runs inside the host agent.
+- Providers in the MVP: the `claude` command and the `codex` command, each using the author's own plan (no API keys).
 - The host agent's job: run the wizard, call `sw`, show the report. Targets for the MVP: Claude Code and one other agent we can test (Codex is the likely second).
 - Skill folder: `SKILL.md` in the common agent-skill format, an `AGENTS.md` that points to it, and a README for people with no agent at all. 
 - Claude app and other hosts without a shell: later, as an MCP wrapper over the same tool.
@@ -23,21 +23,21 @@ Everything that matters lives in a command-line tool, `sw`, that any agent with 
 - Installs dependencies. Finds Chrome or Edge and uses it; otherwise offers to download a browser, with the size and the reason.
 - Launches a test page and takes a screenshot to prove it works.
 - Detects which model command works (claude, codex) and says what to install or sign in to if none does.
-- Per target URL: reachable? certificate or proxy error? sign-in needed? bot check shown? For a sign-in or a human check it opens a visible window with a saved profile so the person does it, then continues. It never hides that the browser is automated and never tries to pass a check itself.
+- Per target URL: reachable? certificate or proxy error? sign-in needed? bot check shown? For a sign-in or a human check it opens a visible window with a saved profile so the person running the skill does it, then continues. It never hides that the browser is automated and never tries to pass a check itself.
 
 ## The wizard
 
 The agent asks one step per message, with a progress line ("Step 3 of 7"), 2 to 4 options plus free text, a sensible default, "skip" and "back". Steps and questions are defined once in `wizard.yaml`, so every agent asks the same things. After each answer the agent writes the answers file and runs `sw check`, which returns what is missing or thin and the next question.
 
 1. Link. Paste the URL. The tool scans it (reachable, sign-in, human check, main screens, terms found) and says what it found.
-2. Flow to test. The task in the person's words, where it starts, what "done" looks like (the tool proposes one from the scan). One flow for the MVP.
-3. Who they are. Job or role, how often they do this, experience with this kind of tool or product, how they behave (skims or reads, patience, what they avoid). Pick a saved persona, or build one.
-4. What they know and don't. Terms from the scan, a few at a time: knows it, has a wrong idea, never seen it. General knowledge of the domain. For a wrong idea, what they think it means.
-5. Usage environment. Device and screen sizes (presets, small laptop and phone by default), browser, keyboard only or zoomed, noise or interruptions.
-6. Context. Why they are doing this now and how much time they have. Anything else (who is involved, what they tried before) is optional.
+2. Flow to test. The task in the persona's words, where it starts, what "done" looks like (the tool proposes one from the scan). One flow for the MVP.
+3. Who the persona is. Job or role, how often they do this, experience with this kind of tool or product, how they behave (skims or reads, patience, what they avoid). Pick a saved persona, or build one.
+4. What the persona knows and doesn't. Terms from the scan, a few at a time: knows it, has a wrong idea, never seen it. General knowledge of the domain. For a wrong idea, what they think it means.
+5. Where the persona uses it (environment). Device and screen sizes (presets, small laptop and phone by default), browser, keyboard only or zoomed, noise or interruptions.
+6. Context. Why the persona is doing this now and how much time it has. Anything else (who is involved, what they tried before) is optional.
 7. Review and run. Summary of the persona and test, which checks to include (sizes, copy, walkthrough), 3 runs, go.
 
-Saved personas are reused; a returning user can jump to step 2 with a persona chosen.
+Saved personas are reused; a returning author can jump to step 2 with a persona chosen.
 
 ## Entry points
 
@@ -47,14 +47,14 @@ Saved personas are reused; a returning user can jump to step 2 with a persona ch
 
 ## How a run works
 
-Persona model sees a screenshot and visible text and answers short per-screen questions; a second call picks the control; code clicks, counts steps and dead ends and checks success. Basic limits: blocked click names (also applied to Enter), step and dead-end budgets; links may go to any web site (default `allowedHosts: ["*"]`) but never to `file:` or the local network unless the adapter names the host. A human check is never bypassed. A review pass merges duplicates and drops issues the screenshots and trace don't support.
+A synthetic persona sees a screenshot and visible text and answers short per-screen questions; a second call picks the control; code clicks, counts steps and dead ends and checks success. Basic limits: blocked click names (also applied to Enter), step and dead-end budgets; links may go to any web site (default `allowedHosts: ["*"]`) but never to `file:` or the local network unless the adapter names the host. A human check is never bypassed. A review pass merges duplicates and drops issues the screenshots and trace don't support.
 
 ## Report
 
 One HTML page, in this order:
 1. What this can't tell you (fixed short box).
 2. Screens by size: contact sheet with flagged areas.
-3. Issues, most important first. Each: what, where (screenshot), why it might matter, how it was found (size check, copy review, walkthrough), and a question to check with real people. Order rule stated in the report: stops the task, then repeated across runs or sizes, then causes confusion, then cosmetic. No scores, no pass or fail.
+3. Issues (hypotheses), most important first. Each: what, where (screenshot), why it might matter, how it was found (size check, copy review, walkthrough), and a question to check with real users. Order rule stated in the report: persona did not complete the task, then repeated across personas, runs or sizes, then may cause confusion, then cosmetic. No scores, no pass or fail, no rates.
 4. Appendix: persona and answers, runs, model commands used, problems with the tool itself.
 
 ## Build order

@@ -1,4 +1,4 @@
-// Model calls through an agent command the person already has: `claude -p` or `codex exec`. No API keys.
+// Model calls through an agent command you already have: `claude -p` or `codex exec`. No API keys.
 // ask({ provider, system, prompt, schema, model, images, cwd }) -> { data, costUsd, tokens }
 //   images: file paths inside cwd. claude reads them with its Read tool (scoped to cwd); codex gets them with -i.
 import fs from 'node:fs';

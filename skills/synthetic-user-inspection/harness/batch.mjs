@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 // test.yaml: { test: { adapter, task, personas: [files], runs: 5, sizes: [names], sweep_sizes: [names], zoom: [1], model, exec_model, base } }
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import YAML from 'yaml';
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 ? process.argv[i + 1] : d; };
-const testFiles = process.argv.flatMap((a, i) => a === '--test' ? [path.resolve(process.argv[i + 1])] : []);   // several --test files = several people, one run folder, one report
+const testFiles = process.argv.flatMap((a, i) => a === '--test' ? [path.resolve(process.argv[i + 1])] : []);   // several --test files = several personas, one run folder, one report
 const testFile = testFiles[0]; const t = YAML.parse(fs.readFileSync(testFile, 'utf8')).test;
 const readT = f => YAML.parse(fs.readFileSync(f, 'utf8')).test;
 const dir = path.dirname(testFile), rel = p => path.resolve(dir, p);
@@ -22,9 +22,9 @@ if (adapterCfg.reset) conc = 1;
 const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
 const cloneProfile = n => { const dst = cloneDir(n); fs.cpSync(profileSrc, dst, { recursive: true, filter: f => !/(^|\/)(Singleton\w*|lockfile|Cache|Code Cache|GPUCache|Service Worker)$/.test(f) }); return dst; };
 const jobs = [];
-const people = [];   // { pf (absolute file), pid (the person's id, unique) }
+const people = [];   // { pf (absolute file), pid (the persona's id, unique) }
 for (const tf of testFiles) { const tt = readT(tf);
-  if (tf !== testFile && (tt.task !== t.task || tt.adapter !== t.adapter)) console.log(`note: ${path.basename(path.dirname(tf))} uses a different task or adapter file name; its person is run with the first test's task and adapter`);
+  if (tf !== testFile && (tt.task !== t.task || tt.adapter !== t.adapter)) console.log(`note: ${path.basename(path.dirname(tf))} uses a different task or adapter file name; its persona is run with the first test's task and adapter`);
   for (const f of tt.personas) { const pf = path.resolve(path.dirname(tf), f); let pid = null; try { pid = YAML.parse(fs.readFileSync(pf, 'utf8')).persona?.id; } catch {}
     pid = String(pid || path.basename(f).replace(/\.ya?ml$/, '')).replace(/[^a-z0-9-]+/gi, '-'); for (let k = 2; people.some(x => x.pid === pid); k++) pid = pid.replace(/-\d+$/, '') + '-' + k;
     people.push({ pf, pid }); } }

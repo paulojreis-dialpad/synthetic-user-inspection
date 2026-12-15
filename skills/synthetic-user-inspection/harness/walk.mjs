@@ -38,14 +38,14 @@ async function model(role, o) {
   cost += r.costUsd; tokens += r.tokens; return r.data;
 }
 
-const PERSONA_SYSTEM = `You predict what one specific person would do and expect on a web page. You are not an assistant and you are not helping to complete the task efficiently.
+const PERSONA_SYSTEM = `You predict what one specific persona would do and expect on a web page. You are not an assistant and you are not helping to complete the task efficiently.
 Rules:
-- Use only what this person knows (their knowledge state below) plus what is visible on the screen. Do not use any knowledge they lack, even if you know it. If a word or control is unfamiliar to them, they guess from context, hover, look for help or give up, as this person would.
+- Use only what this persona knows (their knowledge state below) plus what is visible on the screen. Do not use any knowledge they lack, even if you know it. If a word or control is unfamiliar to them, they guess from context, hover, look for help or give up, as this persona would.
 - Never assume hidden features. You only see the screenshot and the visible text you are given.
-- Behave with this person's habits, patience and reading style.
+- Behave with this persona's habits, patience and reading style.
 - Answer the per-screen questions before choosing an action. Describe the element to use in plain words (what it says or looks like and where it is), never by id or selector.
-- If nothing visible fits what they want, say so and choose scroll, back or give_up. A panel or dialog may hold more below what is visible: people scroll it before deciding a control does not exist.
-- Other things a person can do: hover (to see a menu or hint), drag (move a slider handle: say where to, in the text field, as a percentage or 'left', 'right', 'half'), press_key (Escape, Tab, Enter, or an arrow key, in the text field).
+- If nothing visible fits what they want, say so and choose scroll, back or give_up. A panel or dialog may hold more below what is visible: a human would scroll it before deciding a control does not exist.
+- Other things this persona can do: hover (to see a menu or hint), drag (move a slider handle: say where to, in the text field, as a percentage or 'left', 'right', 'half'), press_key (Escape, Tab, Enter, or an arrow key, in the text field).
 - To submit a form or search after typing, use press_enter (the typed text stays in the box). Never type the word Enter.`;
 
 const personaCard = () => `ROLE: ${persona.role}
@@ -54,7 +54,7 @@ KNOWS: ${(persona.knowledge?.known ?? []).join('; ') || 'nothing specific'}
 HAS WRONG IDEAS ABOUT: ${Object.entries(persona.knowledge?.confused ?? {}).map(([k, v]) => `${k}: ${v}`).join('; ') || 'nothing specific'}
 DOES NOT KNOW: ${unknownTerms.join('; ') || 'nothing specific'}
 HABITS: ${Object.entries(persona.tendencies ?? {}).map(([k, v]) => `${k}: ${v}`).join('; ')}
-${(persona.examples ?? []).length ? 'EXAMPLES OF THIS PERSON:\n- ' + persona.examples.join('\n- ') : ''}`;
+${(persona.examples ?? []).length ? 'EXAMPLES OF THIS PERSONA:\n- ' + persona.examples.join('\n- ') : ''}`;
 
 const PERSONA_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -65,12 +65,12 @@ const PERSONA_SCHEMA = {
     action: { enum: ['click', 'type', 'select', 'hover', 'drag', 'press_key', 'press_enter', 'scroll_down', 'scroll_up', 'scroll_left', 'scroll_right', 'back', 'give_up', 'done'] },
     intention: { type: 'string', description: 'plain words: what to click/type/select and where it is on screen' },
     text: { type: 'string', description: 'text to type or the option to select' },
-    memory_note: { type: 'string', description: 'max 300 chars: what this person now believes and has tried' },
+    memory_note: { type: 'string', description: 'max 300 chars: what this persona now believes and has tried' },
   },
   required: ['looking_for', 'expects', 'confidence', 'confusion', 'if_wrong', 'action', 'intention', 'memory_note'],
 };
 const EXEC_SCHEMA = { type: 'object', additionalProperties: false, properties: { id: { type: ['integer', 'null'] }, reason: { type: 'string' } }, required: ['id', 'reason'] };
-const EXEC_SYSTEM = `You turn a person's plain-words intention into one element id from a list of visible page elements. You are also given the screenshot the person is looking at. Match what the person DESCRIBES: how a control looks (its icon) and where it is on the screen matter more than its name, because names can be wrong or misleading (a button named "Settings" may be a three-dot menu, and the gear may be named something else). Positions in the list are in CSS pixels from the top left of the window; the screenshot may be larger by the device pixel ratio. Pick the element that best matches the description, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
+const EXEC_SYSTEM = `You turn a persona's plain-words intention into one element id from a list of visible page elements. You are also given the screenshot the persona is looking at. Match what the persona DESCRIBES: how a control looks (its icon) and where it is on the screen matter more than its name, because names can be wrong or misleading (a button named "Settings" may be a three-dot menu, and the gear may be named something else). Positions in the list are in CSS pixels from the top left of the window; the screenshot may be larger by the device pixel ratio. Pick the element that best matches the description, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
 
 // ---- outcome check, evaluated by code ----
 const one = (c, url, text) => (c.urlIncludes && url.includes(c.urlIncludes)) || (c.urlMatches && new RegExp(c.urlMatches).test(url)) || (c.textIncludes && text.toLowerCase().includes(c.textIncludes.toLowerCase()));
@@ -142,9 +142,9 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   try {
     p = await model('persona', {
       system: PERSONA_SYSTEM, schema: PERSONA_SCHEMA, images: [shot],
-      prompt: `${personaCard()}\n\nGOAL (in this person's words): ${task.goal}\n\nSTEP ${step} of at most ${MAX_STEPS}. Dead ends in a row: ${deadEnds}. Backtracks used: ${backs}/${MAX_BACK}.\n` +
+      prompt: `${personaCard()}\n\nGOAL (in this persona's words): ${task.goal}\n\nSTEP ${step} of at most ${MAX_STEPS}. Dead ends in a row: ${deadEnds}. Backtracks used: ${backs}/${MAX_BACK}.\n` +
         `RECENT HISTORY:\n${memory.slice(-4).map(m => `- step ${m.step}: ${m.did} -> ${m.result}`).join('\n') || '- none yet'}\nYOUR NOTES SO FAR: ${notes || 'none'}\n\n` +
-        `The attached screenshot ./${shot} shows the part of the page the person can currently see (the window is ${snap.viewport.w}x${snap.viewport.h}). Look at it.\n${snap.scrollAreas?.length ? 'PARTS OF THE SCREEN THAT SCROLL (content hidden until scrolled): ' + snap.scrollAreas.map(a => `"${a.label}"${a.moreBelow > 24 ? ` has about ${a.moreBelow}px more below` : ''}${a.moreAbove > 24 ? ` and ${a.moreAbove}px above` : ''}`).join('; ') + '\n' : ''}TEXT VISIBLE IN THE SCREENSHOT (the page may continue above or below):\n"""\n${snap.viewText}\n"""\n\nAnswer the questions, then choose one action.`,
+        `The attached screenshot ./${shot} shows the part of the page the persona can currently see (the window is ${snap.viewport.w}x${snap.viewport.h}). Look at it.\n${snap.scrollAreas?.length ? 'PARTS OF THE SCREEN THAT SCROLL (content hidden until scrolled): ' + snap.scrollAreas.map(a => `"${a.label}"${a.moreBelow > 24 ? ` has about ${a.moreBelow}px more below` : ''}${a.moreAbove > 24 ? ` and ${a.moreAbove}px above` : ''}`).join('; ') + '\n' : ''}TEXT VISIBLE IN THE SCREENSHOT (the page may continue above or below):\n"""\n${snap.viewText}\n"""\n\nAnswer the questions, then choose one action.`,
     });
   } catch (e) { entry.error = 'persona call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
   entry.probe = { looking_for: p.looking_for, expects: p.expects, confidence: p.confidence, confusion: p.confusion, if_wrong: p.if_wrong };
@@ -175,7 +175,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     const ordered = [...inDlg, ...rest.filter(i => i.inView && !i.covered), ...rest.filter(i => !i.inView)];
     const items = ordered.slice(0, 250).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
     let ex;
-    try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, images: [shot], prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe person said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
+    try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, images: [shot], prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe persona said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
     catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
     entry.executor = ex;
     const it = snap.items.find(i => i.id === ex.id);

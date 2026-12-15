@@ -32,8 +32,8 @@ try {
     cands.set(t, Math.max(cands.get(t) ?? 0, score));
   }
   out.termCandidates = [...cands.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([term]) => term);
-  if (out.humanCheck) out.notes.push('A human check is shown to this browser. The person must pass it in a visible window (sw login); it is never bypassed.');
-  if (out.signInNeeded) out.notes.push('The start page asks for a sign-in; the person signs in once in a visible window (sw login) and the session is saved.');
+  if (out.humanCheck) out.notes.push('A human check is shown to this browser. You must pass it in a visible window (sw login); it is never bypassed.');
+  if (out.signInNeeded) out.notes.push('The start page asks for a sign-in; you sign in once in a visible window (sw login) and the session is saved.');
 } catch (e) { out.notes.push('The browser could not open the page: ' + String(e).split('\n')[0].slice(0, 120)); }
 const ii = process.argv.indexOf('--into');
 if (ii > -1) {   // save the whole result under link.scan in the answers file and print a short summary

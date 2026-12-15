@@ -38,7 +38,7 @@ for (const size of sizes) for (const zoom of zooms) {
 }
 fs.writeFileSync(path.join(out, 'size-grid.json'), JSON.stringify(grid, null, 1));
 const kinds = [...new Set(grid.flatMap(g => g.flags.map(f => f.kind)))].sort();
-let md = `# Size sweep\n\nCode checks only. Flags are facts about the page at that size; a person decides what matters.\n\n`;
+let md = `# Size sweep\n\nCode checks only. Flags are facts about the page at that size; you decide what matters; real users need to confirm it.\n\n`;
 md += `| Screen | Size | Zoom | ${'Flags'} |\n|---|---|---|---|\n`;
 for (const g of grid) md += `| ${g.screen} | ${g.size} (${g.viewport?.w}x${g.viewport?.h}) | ${g.zoom} | ${g.error ? 'ERROR ' + g.error : (g.flags.length ? [...new Set(g.flags.map(f => f.kind))].join(', ') : 'none')} |\n`;
 md += `\n## Details\n`;
