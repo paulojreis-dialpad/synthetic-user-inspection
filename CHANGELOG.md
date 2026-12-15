@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 Wording: output now speaks of synthetic personas, never of people or users, and says plainly that real users must confirm every hypothesis.
 Repeats: the wizard asks how many repeats per person and size (default 5); the report shows "N claimed done, M gave up (K repeats)" and flags repeats that disagreed.
