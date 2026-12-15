@@ -46,17 +46,18 @@ export function collect(runDir) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
     const stop = readJson(path.join(d, 'run.json'), {}).tool_stop_step ?? null;   // from this step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
     const shotOf = s => s?.shot ? `runs/${id}/${s.shot}` : null;
+    const route = steps.slice(0, 2).map(x => (x.result || x.action || '').replace(/ \(.*$/, '')).join(' > ');   // how the run began: runs that begin the same way and fail the same way share one cause
     const rj = readJson(path.join(d, 'run.json'), {}); const misses = steps.filter(x => x.miss).length;
     if (['gave_up', 'false_finish', 'budget'].includes(r.outcome) && stop === null) {
       const last = steps[steps.length - 1] || {}, probe = last.probe || {};
-      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, size: r.size, sizes: [r.size], maybeTool: misses > 0, text: `The run ${r.outcome === 'gave_up' ? (rj.gave_up_by === 'patience' ? 'stopped after repeated steps with no visible change (its patience limit)' : rj.gave_up_by === 'no-match' ? 'stopped after four descriptions in a row matched no control (possibly a limit of the tool)' : 'gave up') : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}${misses ? ` [${misses} step(s) in this run found no matching control, which can be a limit of the tool and not of the app]` : ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
+      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, size: r.size, sizes: [r.size], route, maybeTool: misses > 0, text: `The run ${r.outcome === 'gave_up' ? (rj.gave_up_by === 'patience' ? 'stopped after repeated steps with no visible change (its patience limit)' : rj.gave_up_by === 'no-match' ? 'stopped after four descriptions in a row matched no control (possibly a limit of the tool)' : 'gave up') : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}${misses ? ` [${misses} step(s) in this run found no matching control, which can be a limit of the tool and not of the app]` : ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
     }
     for (const s of steps) {
       if (stop !== null && s.step >= stop) continue;
       const p = s.probe || {}, res = s.result || '';
       if (s.disabled || s.loading_note) continue;   // a loading screen says nothing about the app   // a greyed-out control is the app saying 'not yet', not a stumble
       if (p.confusion === 'slight' || p.confusion === 'very' || (p.confidence && p.confidence <= 2) || /nothing visible matched|no control on the screen matched|could not|no longer on the page|blocked/i.test(res))
-        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id], maybeTool: !!s.miss || /could not/.test(res) });
+        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}`, shot: shotOf(s), viewport: s.viewport, runs: [id], route, maybeTool: !!s.miss || /could not/.test(res) });
     }
   }
   // copy review
@@ -94,6 +95,7 @@ export function order(issues, totalRuns) {
   for (const i of issues) {
     i.runsWith = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []))].length;
     i.sizes = [...new Set((i.evidenceCandidates || []).flatMap(c => c.sizes || []))];
+    i.routes = [...new Set((i.evidenceCandidates || []).map(c => c.route).filter(Boolean))];
     i.personas = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []).map(id => String(id).split('__')[0]))];
     i.foundBy = [...new Set((i.evidenceCandidates || []).map(c => c.source))];
     if (i.problem === 'stops_task' && (i.tool_limit_suspected || (i.evidenceCandidates || []).length && (i.evidenceCandidates || []).every(c => c.maybeTool))) { i.problem = 'confusion'; i.demoted = 'Possibly caused by a limit of the tool, so not ranked as stopping the task.'; }

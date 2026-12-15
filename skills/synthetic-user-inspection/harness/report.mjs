@@ -99,7 +99,7 @@ const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const 
   return `<article class="issue r${i.rank}" id="issue-${n}"><div class="num" aria-hidden="true">${n + 1}</div><div class="body">
   <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}</p>
   <h3>${esc(i.title)}</h3>
-  <p class="counts dim">${[i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} people: ${i.personas.map(x => esc(short(people.find(p => p.id === x)?.role || x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ') : ''].filter(Boolean).join(' &middot; ')}</p>
+  <p class="counts dim">${[i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} people: ${i.personas.map(x => esc(short(people.find(p => p.id === x)?.role || x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ') : '', i.runsWith >= 2 && (i.routes || []).length === 1 ? `all began the same way (${esc(i.routes[0])}), so this counts as one cause` : ''].filter(Boolean).join(' &middot; ')}</p>
   <p class="what">${esc(i.what)}</p>
   ${i.noShot ? `<p class="dim">No saved screenshot clearly shows this (${esc(i.noShot)}).</p>` : ''}${sh ? `<a class="open shot-link" style="--ar:${((vp?.w || 4) / (vp?.h || 3)).toFixed(4)}" href="#ib-${n}" aria-label="Enlarge: ${esc(lab)}">${sh}</a>` : ''}
   <div class="notes"><p><b>Why it might matter.</b> ${esc(i.why)}</p>

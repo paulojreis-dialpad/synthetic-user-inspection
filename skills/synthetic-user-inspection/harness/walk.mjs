@@ -70,7 +70,7 @@ const PERSONA_SCHEMA = {
   required: ['looking_for', 'expects', 'confidence', 'confusion', 'if_wrong', 'action', 'intention', 'memory_note'],
 };
 const EXEC_SCHEMA = { type: 'object', additionalProperties: false, properties: { id: { type: ['integer', 'null'] }, reason: { type: 'string' } }, required: ['id', 'reason'] };
-const EXEC_SYSTEM = `You turn a person's plain-words intention into one element id from a list of visible page elements. Pick the element that best matches the words, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
+const EXEC_SYSTEM = `You turn a person's plain-words intention into one element id from a list of visible page elements. You are also given the screenshot the person is looking at. Match what the person DESCRIBES: how a control looks (its icon) and where it is on the screen matter more than its name, because names can be wrong or misleading (a button named "Settings" may be a three-dot menu, and the gear may be named something else). Positions in the list are in CSS pixels from the top left of the window; the screenshot may be larger by the device pixel ratio. Pick the element that best matches the description, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
 
 // ---- outcome check, evaluated by code ----
 const one = (c, url, text) => (c.urlIncludes && url.includes(c.urlIncludes)) || (c.urlMatches && new RegExp(c.urlMatches).test(url)) || (c.textIncludes && text.toLowerCase().includes(c.textIncludes.toLowerCase()));
@@ -175,7 +175,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     const ordered = [...inDlg, ...rest.filter(i => i.inView && !i.covered), ...rest.filter(i => !i.inView)];
     const items = ordered.slice(0, 250).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
     let ex;
-    try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe person said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
+    try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, images: [shot], prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe person said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
     catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
     entry.executor = ex;
     const it = snap.items.find(i => i.id === ex.id);
