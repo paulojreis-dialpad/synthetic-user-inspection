@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Repeats: the wizard asks how many repeats per person and size (default 5); the report shows "N claimed done, M gave up (K repeats)" and flags repeats that disagreed.
+The simulated person can now drag sliders, hover and press keys; scrolls act on the open dialog and report what moved; control state (checked, disabled) is shown; the control picker also sees the screenshot.
+Screenshots: the tool waits for the app to load (including a splash hiding the app) before photographing, keeps no screenshot of a page that stays empty, checks that each issue's screenshot shows it, and lists blank screenshots as tool problems.
+Issues: "stops the task" is demoted when a tool limit may be the cause; each issue lists other explanations; counts come from code; runs that begin the same way count as one cause.
+Report redesigned (Dialpad look, issues first, screens by size after); `sw report --reuse` rebuilds from saved issues. `sw login` exits when its window closes. `batch` supports a per-run `reset` command and `--concurrency`.
 One consolidated report for several people: `sw batch --test A --test B` runs them together, `sw combine` merges batches run separately. The report shows who got through and how many people hit each issue. Progress lines read "persona 2 of 4, size 3 of 5". `batch --concurrency N` runs in parallel, each worker with its own copy of the saved browser profile.
 
 Dependencies install into `$SUI_HOME/deps` instead of the skill folder, so `npx skills list` shows the skill unmodified and updates keep them. Fixed paths with spaces (`batch`, `sizes`, `copy`).
