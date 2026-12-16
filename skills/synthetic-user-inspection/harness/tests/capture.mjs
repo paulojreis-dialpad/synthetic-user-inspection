@@ -91,8 +91,9 @@ export default async function ({ check, run, here, fs, path }) {
         check('the cell lists visible text lines', Array.isArray(tr) && tr.length > 3 && tr.length <= 600 && tr.every(t => typeof t.t === 'string' && t.t.length <= 120 && [t.x, t.y, t.w, t.h].every(Number.isFinite) && inside(t)));
         const head = tr.find(t => /Account settings/.test(t.t));
         check('a heading is listed where it is on the page', !!head && head.x === 300 && Math.abs(head.y - 20) <= 3);
-        const wrap = tr.filter(t => /paragraph|wraps|several|narrow|column|listed/.test(t.t) && t.y >= 235 && t.x === 20);
-        check('a wrapped paragraph is listed line by line, in order', wrap.length >= 3 && wrap.every((t, i) => i === 0 || t.y > wrap[i - 1].y) && wrap.map(t => t.t).join(' ') === 'This long paragraph wraps over several lines in a narrow column so that each line is listed on its own.');
+        // Line breaks depend on the fonts of the machine, so test what must hold anywhere: several lines, top to bottom, that read as the paragraph.
+        const wrap = tr.filter(t => t.y >= 235 && t.y < 400 && t.x === 20);
+        check('a wrapped paragraph is listed line by line, in order', wrap.length >= 2 && wrap.every((t, i) => i === 0 || t.y > wrap[i - 1].y) && wrap.map(t => t.t).join(' ').replace(/\s+/g, ' ').trim() === 'This long paragraph wraps over several lines in a narrow column so that each line is listed on its own.');
         check('text outside the window is not listed', !tr.some(t => /Hidden off/.test(t.t)));
       }
     }
