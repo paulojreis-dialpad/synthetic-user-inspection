@@ -2,7 +2,7 @@
 // Says what is missing, what is thin, and what to ask next. The agent runs this after every answer.
 import { wizard, readAnswers, resolve, NO_CHECK, sizeNames } from './wizard-lib.mjs';
 
-const file = process.argv[2]; const asText = process.argv.includes('--text');
+const argv = process.argv.slice(2), file = argv.find(a => !a.startsWith('--'));   // the file can come before or after the flags const asText = process.argv.includes('--text');
 if (!file) { console.error('usage: sw check ANSWERS.yaml'); process.exit(2); }
 let raw = readAnswers(file);
 const filled = [];

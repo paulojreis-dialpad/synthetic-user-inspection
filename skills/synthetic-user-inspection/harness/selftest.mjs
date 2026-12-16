@@ -77,7 +77,7 @@ try {
     check('estimate: 6 runs, 3 at a time, is a short range', e1.hi <= 12 && e1.lo >= 2);
     check('estimate: 75 serial runs is over an hour', e2.lo > 60);
     const af = path.join(tmp, 'answers-fast.yaml'); fs.writeFileSync(af, 'link: { url: "https://example.com/app" }\nflow: { goal: "Find where to change the notification sound volume on my own" }\nwho: { role: "Office manager at a 40-person company", frequency: "A few times a year" }\n');
-    const cf = await run('check.mjs', [af, '--fill-defaults']); const cj = JSON.parse(cf.o.slice(cf.o.indexOf('{')));
+    const cf = await run('check.mjs', ['--fill-defaults', af]); const cj = JSON.parse(cf.o.slice(cf.o.indexOf('{')));
     check('check --fill-defaults fills sizes, repeats and checks', (cj.filled_defaults || []).includes('environment.sizes') && (cj.filled_defaults || []).includes('review.runs'));
     check('after filling, only real gaps are listed as missing', !(cj.missing || []).some(m => ['sizes', 'runs', 'checks', 'zoom'].includes(m.field)));
   }

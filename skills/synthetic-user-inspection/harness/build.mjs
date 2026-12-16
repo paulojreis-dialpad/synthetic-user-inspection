@@ -5,7 +5,7 @@ import YAML from 'yaml';
 import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate } from './wizard-lib.mjs';
 import { SUI_HOME } from './env.mjs';
 
-const file = process.argv[2]; if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR]'); process.exit(2); }
+const argv = process.argv.slice(2), file = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out');   // the file can come before or after the flags if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR]'); process.exit(2); }
 const oi = process.argv.indexOf('--out');
 const raw = readAnswers(file), a = resolve(raw);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-+$/, '') || 'test';
