@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+Fix: a walkthrough no longer crashes when the page it reads is mid-navigation and has no body yet (5 of 12 runs on a help site, in visible-window mode). A crashed walkthrough now saves its error message in run.json.
+
 ## 0.3.1
 
 Report: highlight labels stay inside the crop, the legend says when a numbered mark is outside the crop, and tool-suspected findings no longer carry a theme tag. The wrapped-text test no longer depends on the machine's fonts (CI fix).

@@ -22,6 +22,9 @@ const adapter = arg('adapter') ? load(arg('adapter')).adapter : {};
 const size = sizeList(arg('size', 'small-laptop'))[0];
 const zoom = Number(arg('zoom', persona.context?.zoom ?? 1));
 const out = path.resolve(need('out')); fs.mkdirSync(path.join(out, 'steps'), { recursive: true });
+// A crash must leave a readable record (the batch only keeps the end of the output, so the message used to be lost).
+const crash = e => { try { fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ outcome: 'error', error: String(e?.message ?? e).split('\n').slice(0, 6).join(' | ').slice(0, 700), stack: String(e?.stack ?? '').split('\n').slice(1, 5).join(' | ').slice(0, 500), steps: 0 }, null, 1)); } catch {} console.error(e); process.exit(1); };
+process.on('uncaughtException', crash); process.on('unhandledRejection', crash);
 const provider = pickProvider(arg('provider'));
 const MODEL = modelFor(provider, arg('model'), 'persona'), EXEC_MODEL = modelFor(provider, arg('exec-model'), 'executor');
 const MAX_STEPS = Number(arg('max-steps', task.budget?.max_steps ?? 25));

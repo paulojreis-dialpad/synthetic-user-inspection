@@ -60,7 +60,7 @@ export async function settle(pg, { first = false, maxMs = 8000 } = {}) {
 }
 
 // A page that navigates while we read it destroys the evaluation context. Those errors are worth a retry once the page has settled.
-const NAV_ERROR = /Execution context was destroyed|most likely because of a navigation|navigation|navigated|Frame was detached|frame got detached|Cannot find context with specified id/i;
+const NAV_ERROR = /Execution context was destroyed|no body yet|parameter 1 is not of type 'Node'|most likely because of a navigation|navigation|navigated|Frame was detached|frame got detached|Cannot find context with specified id/i;
 const CLOSED_ERROR = /Target closed|Target page, context or browser has been closed/i;
 export function isNavError(e, page) {
   const m = String(e?.message ?? e);
@@ -109,6 +109,7 @@ export function buildTarget(item) {
 
 // Run inside the page. Numbers every visible interactive element and reports layout facts.
 export function pageSnapshot(opts = {}) {
+  if (!document.body) throw new Error('navigation in progress: the new page has no body yet');
   const vw = window.innerWidth, vh = window.innerHeight;
   const start = opts.start || 0, ox = opts.ox || 0, oy = opts.oy || 0, MVW = opts.vw || vw, MVH = opts.vh || vh;   // iframes: numbering continues, positions are shifted into the main window
   const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[role=slider],[role=switch],[role=radio],[role=combobox],[role=option],[role=textbox],[role=spinbutton],[role=menuitemcheckbox],[role=menuitemradio],[role=treeitem],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
