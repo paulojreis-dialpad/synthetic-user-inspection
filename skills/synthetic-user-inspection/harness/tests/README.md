@@ -1,0 +1,1 @@
+Each `*.mjs` file here is loaded by `harness/selftest.mjs`. Export `default async function test({ check, run, here, fixture, base, tmp, fs, path })`; call `check(name, boolean)`. Keep tests model-free and fast.
