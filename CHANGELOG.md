@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 The report opens in the browser when it is built (off with SUI_NO_OPEN=1 or --no-open). `sw batch` keeps a one-line progress file with time left and `sw progress <run folder>` prints it; the skill tells the agent to relay it every minute.
 
