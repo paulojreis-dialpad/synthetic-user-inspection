@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
-import { sizeList, openContext, settle, snapshotAll, HUMAN_CHECK, navDecision, scrollLikeAPerson, waitUntilLoaded } from './lib.mjs';
+import { sizeList, openContext, settle, snapshotAll, retryNav, buildTarget, HUMAN_CHECK, navDecision, scrollLikeAPerson, waitUntilLoaded } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
 import { SUI_HOME } from './env.mjs';
@@ -107,7 +107,7 @@ async function showToPerson() {
 
 const log = []; const memory = []; let notes = ''; let prevItems = 0, entry0note = null; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value + '|' + (i.state || '')).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
-const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await page.title().catch(() => '') + ' ' + await page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '').catch(() => ''));
+const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await retryNav(page, () => page.title()).catch(() => '') + ' ' + await retryNav(page, () => page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '')).catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const rematch = (it, now) => now.items.filter(i => i.frame === it.frame && i.tag === it.tag && i.name === it.name && (i.role || '') === (it.role || '')).sort((a, b) => dist(a.box, it.box) - dist(b.box, it.box))[0] ?? null;
 
@@ -135,7 +135,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   prevItems = snap.items.length;
   const hash = stateHash(snap);
   const shot = `steps/${String(step).padStart(2, '0')}.png`;
-  await page.screenshot({ path: path.join(out, shot) });
+  await retryNav(page, () => page.screenshot({ path: path.join(out, shot) }));
   const entry = { step, items: snap.items.length, text_len: snap.viewText.length, ...(entry0note ? { loading_note: entry0note } : {}), url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
 
   let p;
@@ -158,7 +158,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     const k = ({ esc: 'Escape', escape: 'Escape', tab: 'Tab', enter: 'Enter', space: 'Space', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' })[String(p.text || '').trim().toLowerCase().replace(/^arrow ?/, '')] || (/^(Escape|Tab|Enter|Space|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(String(p.text || '').trim()) ? String(p.text).trim() : null);
     if (!k) result = `that key is not available to try (${p.text})`; else { await page.keyboard.press(k); result = `pressed ${k}`; }
   } else if (p.action === 'press_enter') {
-    const f = await page.evaluate(() => { const a = document.activeElement; const sub = a?.form?.querySelector('[type=submit],button'); return { name: (a?.getAttribute?.('aria-label') || a?.innerText || a?.value || a?.name || '').toString().slice(0, 80), submit: (sub?.innerText || sub?.value || '').slice(0, 80) }; }).catch(() => ({ name: '', submit: '' }));
+    const f = await retryNav(page, () => page.evaluate(() => { const a = document.activeElement; const sub = a?.form?.querySelector('[type=submit],button'); return { name: (a?.getAttribute?.('aria-label') || a?.innerText || a?.value || a?.name || '').toString().slice(0, 80), submit: (sub?.innerText || sub?.value || '').slice(0, 80) }; })).catch(() => ({ name: '', submit: '' }));
     if (blocked.some(r => r.test(f.name) || r.test(f.submit))) { result = 'blocked by test-environment safety rule'; entry.blocked = f.submit || f.name; }
     else { await page.keyboard.press('Enter'); result = 'pressed Enter'; }
   } else if (p.action === 'scroll_left' || p.action === 'scroll_right') {
@@ -184,6 +184,8 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     else {
       // The page may have re-rendered while the models were thinking: find the same control again just before acting.
       const now = await snapshotAll(page); const tgt = rematch(it, now);
+      // What the step acted on and where it was just before the action (CSS px in the main window), so the report can mark it on the screenshot.
+      if (tgt) entry.target = buildTarget(tgt);
       if (!tgt) { result = `"${it.name || it.tag}" is no longer on the page`; entry.miss = true; }
       else if (/disabled/.test(tgt.state || '') && ['click', 'type', 'select', 'drag'].includes(p.action)) { result = `"${it.name || it.tag}" is greyed out (disabled), so nothing happens`; entry.disabled = true; }
       else {
@@ -217,6 +219,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
             if (!hit) throw new Error('no such option'); await loc.selectOption({ label: hit });
           } else await loc.click({ timeout: 4000 });
           result = `${p.action} on "${it.name || it.tag}"`;
+          if (p.action === 'type') entry.typed = String(p.text ?? '').slice(0, 200);
           if (p.action === 'drag') { const st = await loc.evaluate(e => e.type === 'range' ? e.value : e.getAttribute('aria-valuenow')).catch(() => null); if (st != null) result += ` (slider now at ${st})`; }
         } catch (e) { result = `could not ${p.action} "${it.name}" (${String(e).split('\n')[0].slice(0, 80)})`; }
       }
@@ -235,16 +238,19 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
   log.push(entry);
-  if (checkMet(task.success_check, page.url(), after.text)) { outcome = 'success'; entry.note = 'success check met'; await page.screenshot({ path: path.join(out, 'steps/final.png') }); break; }
+  if (checkMet(task.success_check, page.url(), after.text)) { outcome = 'success'; entry.note = 'success check met'; break; }
   if (missStreak >= 4) { outcome = 'gave_up'; gaveUpBy = 'no-match'; entry.note = '4 descriptions in a row matched no control on the screen'; break; }
   if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
 const finalSnap = await snapshotAll(page).catch(() => null);
 if (outcome !== 'success' && finalSnap && checkMet(task.success_check, page.url(), finalSnap.text)) outcome = outcome === 'false_finish' ? 'success_after_false_finish' : 'success';
-const finalUrl = page.url(); const dprNow = await page.evaluate(() => devicePixelRatio).catch(() => null);
+const finalUrl = page.url(); const dprNow = await retryNav(page, () => page.evaluate(() => devicePixelRatio)).catch(() => null);
+// Whatever the outcome, keep what the persona ended on: its title and a screenshot.
+const finalTitle = await retryNav(page, () => page.title()).catch(() => null);
+const finalShot = await retryNav(page, () => page.screenshot({ path: path.join(out, 'steps/final.png') })).then(() => 'steps/final.png', () => null);
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
-const run = { final_url: finalUrl, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
+const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalShot, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
   provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));
