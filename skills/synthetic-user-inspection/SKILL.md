@@ -71,7 +71,7 @@ There is always ONE consolidated report for the whole review, whatever the numbe
 Progress is printed as counts and time left ("3 of 8 walkthroughs done, running persona 2 of 4, size 1 of 2, about 5 min left"). The person running the skill cannot see a background command's output, so you must relay it: see Running, step 3.
 
 
-`bin/sw batch` builds `<run folder>/report.html` at the end and opens it in the browser by itself (it does not open when `SUI_NO_OPEN=1` is set, in CI, or with `--no-open` on `sw report`); say where the file is, and do not open it again.
+`bin/sw batch` builds `<run folder>/report.html` at the end and opens it in the browser by itself (it does not open when `SUI_NO_OPEN=1` is set, in CI, or with `--no-open` on `sw report`); say it opened only if the command output says "Opened the report in your browser"; otherwise give the path and do not claim it opened. Do not open it a second time.
 
 The report is a single file you can send or open: what this can't tell you, issues in priority order (hypotheses, not findings), how the synthetic personas fared, screens by size, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes) and opens it again. Summarise the top three issues in your own words, as hypotheses from a synthetic persona, with the check-with-real-users question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
 
