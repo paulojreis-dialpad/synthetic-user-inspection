@@ -15,6 +15,35 @@ Run `bin/sw doctor` (the first run installs the tool's dependencies by itself, a
 
 In Codex, anything that opens a browser (`doctor`, `scan`, `sizes`, `copy`, `login`, `batch`) must run outside Codex's sandbox: ask for that permission when you run it. Inside the sandbox browsers crash and macOS shows "quit unexpectedly" dialogs. `doctor` detects the sandbox and says so; if you have already been approved to run outside it, `bin/sw doctor --browsers` forces the browser check.
 
+## Fast path (default)
+
+Use this when the first message already gives a site and a goal. Do not start at step 1.
+
+1. Take the link and the goal. Rewrite the goal in the persona's own words (the goal, not button labels).
+2. Run `bin/sw scan <url> --into answers.yaml`. If it reports a human check or sign-in, see "Browser windows" before anything opens.
+3. Pick a persona: offer a saved one from `bin/sw personas` if one fits, otherwise draft one from the goal and say it is a draft.
+4. Run `bin/sw check --fill-defaults answers.yaml`. It fills every unanswered field that has a default and lists what is still missing.
+5. Ask for what is missing in ONE message (your multi-question prompt, up to 4 questions: persona confirmation, unknown words, sizes, repeats).
+6. Show ONE confirmation block, at most 8 lines: link, task, persona in one sentence, sizes, repeats, number of runs, estimated time, whether a browser window will open. Ask "Go, or change something?"
+
+Use the full wizard below when the person says "walk me through it" or gives no site or goal.
+
+## Estimate and scope
+
+`bin/sw build` prints `runs` and `minutes` (a range). State both before asking for the go-ahead. If the estimate is over 20 minutes, propose a smaller default first (for example "1 persona x 2 sizes x 3 repeats = 6 runs, about 10 minutes"), say what the bigger plan would cost, and let the person choose. Repeats default to 3; 5 or more is for checking consistency or confirming a fix.
+
+## Browser windows
+
+Before running any command that can open a visible browser (`bin/sw login`; `bin/sw batch` or `walk` when the adapter has `headless: false`, or when `scan` reported a human check or sign-in), tell the person first, in two sentences: a browser window will open and may open and close while it runs, which can get in the way of their work. Say why (for example "the site shows a human check, so you need to pass it once in a window"), and ask whether to go now or wait. Never claim the check can be bypassed. After a person has passed a check or signed in once, runs try headless with the saved profile and open a visible window again only if the site asks for a human check again.
+
+## How to talk
+
+- Full wizard: one step or question per message.
+- Do not restate what the person just said. Do not list what you are about to do; do it.
+- Progress as "persona 2 of 4, size 1 of 2".
+- Final summary, at most 5 lines: report path, top 3 issues one line each with the question to check with real users, and the main limit.
+- No apologies or filler. Put long output in the report, not the chat.
+
 ## The wizard
 
 The questions live in `wizard.yaml`. Read it and follow it.
@@ -22,18 +51,18 @@ The questions live in `wizard.yaml`. Read it and follow it.
 - Ask one step per message. Start with "Step N of 7: <title>" (use the title from `wizard.yaml`).
 - Offer the options as choices if you have a question UI, otherwise as a numbered list. Always allow free text, mark the default, and accept "skip" (use the default) and "back".
 - After each answer, write it into `answers.yaml` (see `answers.example.yaml` for the shape) and run `bin/sw check answers.yaml`. It returns what is missing, what is thin, and what to ask next. Ask exactly that, no more. For a thin answer, ask the follow-up it gives. If the person keeps the answer, add the field name (the check prints it as `to_keep_the_answer`) to the `_acknowledged` list in the file.
-- Step 1: after you have the link, run `bin/sw scan <url> --into answers.yaml` (it saves the whole result under `link.scan` and prints a short summary), and tell the person running the skill in a sentence or two what it found. If it reports a sign-in or a human check, run `bin/sw login --adapter <file>` yourself in the background (it opens a browser window on their screen and waits until they close it), and tell them exactly what to do in that window: sign in or pass the check, then close it. Never ask them to type commands; the only thing they do by hand is the sign-in or check itself. Never try to get past a check yourself, never hide that the browser is automated.
+- Step 1: after you have the link, run `bin/sw scan <url> --into answers.yaml` (it saves the whole result under `link.scan` and prints a short summary), and tell the person running the skill in a sentence or two what it found. If it reports a sign-in or a human check, give the browser-window notice (see "Browser windows"), then run `bin/sw login --adapter <file>` yourself in the background (it opens a browser window on their screen and waits until they close it), and tell them exactly what to do in that window: sign in or pass the check, then close it. Never ask them to type commands; the only thing they do by hand is the sign-in or check itself. Never try to get past a check yourself, never hide that the browser is automated.
 - Step 4 (what the persona knows): offer candidate terms from `scan.termCandidates`, a few at a time, and ask which this persona would not recognise. Use the exact text as it appears on screen.
 - Step 3: if `bin/sw personas` lists saved personas, offer them. A saved persona built from research carries evidence and `unknown_hints` (words real users like this often misread); at step 4 offer those first, then the scan's candidates, and say they come from the research.
 - Do not coach the answers toward what you think the app does. The author describes the persona; you do not.
 - Always call the simulated thing a synthetic persona (or persona) when you talk to the person running the skill. Never "the user", "the person" or "people" for it.
-- Last step: show a short summary of the persona and the test, say how many runs that means and roughly how long it takes (about 1 to 2 minutes per run), and ask for the go-ahead.
+- Last step: show a short summary of the persona and the test, state the runs and minutes from `bin/sw build` (see "Estimate and scope"), and ask for the go-ahead.
 
 ## Running
 
-1. `bin/sw build answers.yaml` writes the test files and prints the test folder.
+1. `bin/sw build answers.yaml` writes the test files and prints the test folder, `runs` and `minutes`.
 2. `bin/sw batch --test <test folder>/test.yaml` (for several personas, build one test folder per persona with the same link, task and sizes, and pass every one: `bin/sw batch --test A/test.yaml --test B/test.yaml`; it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the author's own `claude` or `codex` (`--provider` in test.yaml); no API key.
-3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK`. When you see it, tell the person running the skill to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask them to type a command.
+3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK` (give the notice above first when you can foresee it). When you see it, tell the person running the skill to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask them to type a command.
 
 ## Reporting
 

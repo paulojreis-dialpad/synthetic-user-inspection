@@ -6,6 +6,12 @@ It is a cheap, best-effort hypothesis generator, not research. A synthetic perso
 
 Works with Claude Code and Codex (any agent that can run a shell command and read files). The tool does all browsing and model calls itself, using your own `claude` or `codex` command, so there are no API keys.
 
+## Quick start
+
+One sentence with a link and a goal is enough: "Use the synthetic-user-inspection skill on <url> to find out whether a new admin can <goal>". The agent drafts a persona, asks only what is missing, shows the plan with an estimate, and waits for your go.
+
+A visible browser window may open (human checks, sign-in) and may open and close while it runs, which can get in the way of your work. The agent tells you before it does.
+
 ## What you get
 
 - `sw sizes <url>`: the page at phone, tablet, laptop and monitor sizes with layout flags. No model, takes seconds.
@@ -55,7 +61,7 @@ bin/sw copy https://example.com
 
 A walkthrough is a loop owned by code: a synthetic persona (a language model) sees only a screenshot and the text visible in it, a second call picks the control it described, and code clicks, counts steps and dead ends, and checks success. The persona's "doesn't know X" is an instruction, not something hidden from the model, so hypotheses that depend on unfamiliar words are weaker. A review pass merges duplicates and drops findings the screenshots don't support.
 
-Safety: read-only by default. Blocked click names (sign in, buy, delete, send) stop the persona from acting on a site. Links to other sites are followed by default; web pages only, never `file:` or the local network unless the adapter lists that host by name. Adapters can narrow this with `allowedHosts`. Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a headless run opens a visible window and waits for you.
+Safety: read-only by default. Blocked click names (sign in, buy, delete, send) stop the persona from acting on a site. Links to other sites are followed by default; web pages only, never `file:` or the local network unless the adapter lists that host by name. Adapters can narrow this with `allowedHosts`. Cookie banners and pop-ups are cleared before screens are looked at. A human check (captcha) is never bypassed and the tool never hides that the browser is automated: a run that meets one opens a visible window and waits for you.
 
 ## Saved personas
 
