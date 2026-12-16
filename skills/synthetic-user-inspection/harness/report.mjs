@@ -107,7 +107,8 @@ function hls(marks, rect, { tags = true, numbered = false, cls = '' } = {}) {
     if (x1 <= x0 || y1 <= y0) return '';
     const l = (x0 - rect.x) / rect.w * 100, t = (y0 - rect.y) / rect.h * 100, w = (x1 - x0) / rect.w * 100, h = (y1 - y0) / rect.h * 100;
     const below = t < 14 && t + h < 80, right = l + w / 2 > 55;
-    const tag = tags && (numbered || k === 0) ? `<span class="hl-tag ${below ? 'b' : 'a'} ${right ? 'r' : 'l'}${numbered ? ' n' : ''}">${numbered ? k + 1 : esc(m.label)}</span>` : '';
+    const roomL = 100 - l, roomR = l + w, anchorRight = roomR > roomL, avail = Math.max(18, Math.floor(anchorRight ? roomR : roomL));
+    const tag = tags && (numbered || k === 0) ? `<span class="hl-tag ${below ? 'b' : 'a'} ${anchorRight ? 'r' : 'l'}${numbered ? ' n' : ''}"${numbered ? '' : ` style="--avail:${avail}"`}>${numbered ? k + 1 : esc(m.label)}</span>` : '';
     return `<span class="hl${k && !numbered ? ' sec' : ''}${cls ? ' ' + cls : ''}" data-box="${b.x},${b.y},${b.w},${b.h}"${cls && m.label ? ` title="${esc(m.label)}"` : ''} style="left:${pct(l)}%;top:${pct(t)}%;width:${pct(w)}%;height:${pct(h)}%">${tag}</span>`;
   }).join('');
 }
@@ -122,12 +123,13 @@ function view({ rel, vp, marks = [], title, rect = null, whole = false, src = 't
   const fw = vp?.w || e.w, frame = { w: fw, h: e.h * fw / e.w };
   const ms = marks.filter(m => m?.box).slice(0, 12);
   const same = ms.length > 1 && ms.every(m => m.label === ms[0].label), numbered = ms.length > 1 && !same && !hlCls;
-  const shown = ms.map((m, k) => k === 0 && same && !hlCls ? { ...m, label: `${m.label} (+${ms.length - 1} more on this screen)` } : m);
+  const shown = ms.map((m, k) => k === 0 && same && !hlCls ? { ...m, label: `${m.label} (+${ms.length - 1} more)` } : m);
   const crop = whole ? null : rect || (ms[0] ? cropRect(ms[0].box, frame) : null);
   const area = crop || { x: 0, y: 0, w: frame.w, h: frame.h }, whole_ = { x: 0, y: 0, w: frame.w, h: frame.h };
   const bg = crop ? `background-size:${pct(frame.w / crop.w * 100)}% auto;background-position:${frame.w > crop.w ? pct(crop.x / (frame.w - crop.w) * 100) : 0}% ${frame.h > crop.h ? pct(crop.y / (frame.h - crop.h) * 100) : 0}%` : 'background-size:100% 100%';
   const id = ++viewN, v = e.v, wv = v.replace('--i', '--w'), fr = `${pct(frame.w)},${pct(frame.h)}`;
-  const leg = numbered ? `<ol class="legend">${ms.map((m, k) => `<li><span class="hl-tag n">${k + 1}</span> ${esc(m.label)}</li>`).join('')}</ol>` : '';
+  const inArea = m => m.box.x < area.x + area.w && m.box.x + m.box.w > area.x && m.box.y < area.y + area.h && m.box.y + m.box.h > area.y;
+  const leg = numbered ? `<ol class="legend">${ms.map((m, k) => `<li><span class="hl-tag n">${k + 1}</span> ${esc(m.label)}${inArea(m) ? '' : ' <span class="dim">(outside this crop; see the whole screen)</span>'}</li>`).join('')}</ol>` : '';
   const thumb = `<a class="open" id="v${id}" href="#lb-${id}" aria-label="Enlarge: ${esc(title)}"${textLink ? ' tabindex="-1"' : ''} style="--ar:${(area.w / area.h).toFixed(4)}"><div class="shot ${cls}" role="img" aria-label="${esc(title)}" data-frame="${fr}"${crop ? ` data-crop="${crop.x},${crop.y},${crop.w},${crop.h}"` : ''} style="background-image:var(${v});${bg}">${hls(shown, area, { tags, numbered, cls: hlCls })}</div></a>`;
   const big = `<div class="lb" id="lb-${id}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><a class="lb-bg" href="#v${id}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#v${id}">Close</a><p class="cap">${esc(title)}</p><div class="shot big" role="img" aria-label="${esc(title)}" data-frame="${fr}" style="--ar:${(frame.w / frame.h).toFixed(4)};--mw:var(${wv});background-image:var(${v});background-size:100% 100%">${hls(shown, whole_, { tags: bigTags, numbered, cls: hlCls })}</div>${leg}${legend}</div></div>`;
   return { id, thumb, big, legend: leg, crop, link: `<a class="open-text" href="#lb-${id}">See the whole screen</a>`, marks: ms.length };
@@ -192,7 +194,7 @@ const issueCard = (i, n, kind) => {
   const ev = evidenceHtml(i, label), strip = stripHtml(i, label), total = totalRuns;
   const counts = [i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} synthetic personas: ${i.personas.map(x => esc(roleOf(x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(sizeLabel(s))).join(', ') : '', i.runsWith >= 2 && (i.routes || []).length === 1 ? `all began the same way (${esc(i.routes[0])}), so this counts as one cause` : ''].filter(Boolean).join(' &middot; ');
   return `<article class="issue ${kind === 'task' ? 'r' + i.rank : 'tool'}" id="${anchor}"><div class="num" aria-hidden="true">${kind === 'task' ? n + 1 : 'T' + (n + 1)}</div><div class="body${ev ? '' : ' noev'}"><div class="txt">
-  <p class="meta">${kind === 'task' ? `<span class="tag t${i.rank}">${esc(i.band)}</span>` : '<span class="tag">Probably the tool, not the site</span>'} ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.theme && i.theme !== 'other' ? ` <span class="tag">${esc(i.theme)}</span>` : ''}</p>
+  <p class="meta">${kind === 'task' ? `<span class="tag t${i.rank}">${esc(i.band)}</span>` : '<span class="tag">Probably the tool, not the site</span>'} ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${kind === 'task' && i.theme && i.theme !== 'other' ? ` <span class="tag">${esc(i.theme)}</span>` : ''}</p>
   <h3>${esc(i.title)}</h3>
   <p class="counts dim">${counts}</p>
   <p class="what">${esc(i.what)}</p>
@@ -394,14 +396,14 @@ section.part{margin-top:48px}section.part>.lead{margin:0 0 16px;max-width:75ch}
 .check{border-left:4px solid var(--purple);padding:4px 0 4px 12px;margin:12px 0 0;max-width:75ch}
 .cant,.banner,.lead,details p,details ul{max-width:75ch}details.alt{background:none;border:0;border-top:1px solid var(--tan);border-radius:0;padding:0;margin:8px 0;max-width:75ch}details.alt summary{font-size:16px;padding:8px 0}details.alt[open]>summary{border-bottom:0;margin-bottom:0}
 /* screenshots: a picture is a div with the screenshot as its background; a crop zooms with background-size/position */
-.shot{position:relative;overflow:hidden;aspect-ratio:var(--ar);background-repeat:no-repeat;border:1px solid var(--dark-tan);border-radius:8px;background-color:var(--white);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.shot{container-type:inline-size;position:relative;overflow:hidden;aspect-ratio:var(--ar);background-repeat:no-repeat;border:1px solid var(--dark-tan);border-radius:8px;background-color:var(--white);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 a.open{display:block;width:fit-content;max-width:100%;text-decoration:none;border-radius:8px;cursor:zoom-in}a.open:hover .shot{border-color:var(--deep-blue)}
 .ev{margin:0}.ev a.open{width:min(100%,calc(460px*var(--ar)))}.ev figcaption{font-size:12px;margin-top:8px}.ev figcaption .more{display:block;margin-top:4px}
 .open-text{font-size:14px;font-weight:600}.nopt{font-size:14px;font-weight:600;margin:6px 0 0}
 .hl{position:absolute;min-width:8px;min-height:8px;border-radius:3px;background:rgba(124,82,255,.14);box-shadow:0 0 0 2px #fff,0 0 0 5px var(--purple),0 0 0 7px #fff;pointer-events:none}
 .hl.sec{background:none;box-shadow:0 0 0 1px #fff,0 0 0 3px var(--purple),0 0 0 4px #fff}
 .hl.flag{background:rgba(147,23,58,.12);border-radius:2px;box-shadow:0 0 0 1px #fff,0 0 0 3px var(--dark-red),0 0 0 4px #fff}
-.hl-tag{position:absolute;white-space:nowrap;max-width:min(320px,80vw);overflow:hidden;text-overflow:ellipsis;font:700 12px/20px var(--font);letter-spacing:.02em;color:#fff;background:var(--purple);border-radius:6px;padding:0 8px;box-shadow:0 0 0 2px #fff}
+.hl-tag{position:absolute;white-space:nowrap;max-width:min(320px,80vw,calc(var(--avail,100) * 1cqw));overflow:hidden;text-overflow:ellipsis;font:700 12px/20px var(--font);letter-spacing:.02em;color:#fff;background:var(--purple);border-radius:6px;padding:0 8px;box-shadow:0 0 0 2px #fff}
 .hl-tag.a{bottom:100%;margin-bottom:9px}.hl-tag.b{top:100%;margin-top:9px}.hl-tag.l{left:-4px}.hl-tag.r{right:-4px}
 .hl-tag.n{width:20px;padding:0;text-align:center;border-radius:50%;max-width:none}
 .legend{list-style:none;margin:6px 0 0;padding:0;font-size:12px}.legend li{display:flex;gap:8px;align-items:center;margin:0 0 4px}.legend .hl-tag{position:static;flex:none;box-shadow:none}

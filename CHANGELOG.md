@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+Report: highlight labels stay inside the crop, the legend says when a numbered mark is outside the crop, and tool-suspected findings no longer carry a theme tag. The wrapped-text test no longer depends on the machine's fonts (CI fix).
+
 ## 0.3.0
 
 The report opens in the browser when it is built (off with SUI_NO_OPEN=1 or --no-open). `sw batch` keeps a one-line progress file with time left and `sw progress <run folder>` prints it; the skill tells the agent to relay it every minute.
