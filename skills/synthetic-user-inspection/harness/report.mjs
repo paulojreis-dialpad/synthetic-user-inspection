@@ -1,14 +1,15 @@
 // sw report RUN_FOLDER [--no-model] [--reuse] [--provider claude|codex]
 // --reuse: skip the model steps and rebuild the page from the run's existing issues.json (for fast design iteration).
-// Builds report.html: what this can't tell you, screens by size, issues in priority order, appendix.
+// Builds report.html: what this can't tell you, where the runs ended, task issues in priority order, findings that are probably the tool,
+// page checks that are not about the task, how the personas fared, screens by size, appendix. Pictures are shrunk and embedded once.
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { findCommand, openInBrowser } from './env.mjs';
 import { pickProvider, modelFor, ask } from './providers.mjs';
-import { collect, review, order, fromFlagsOnly, FLAGS } from './issues.mjs';
+import { collect, review, order, fromFlagsOnly, pageChecks, stepMark, flagBox, cropRect, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
-import { presets, isPrivateHost } from './lib.mjs';
+import { presets, isPrivateHost, launchChromium } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const runDir = path.resolve(args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--provider') || '.');
@@ -57,13 +58,14 @@ if (saved) {
 }
 if (!usedModel) issues = fromFlagsOnly(candidates);
 const totalRuns = results.length;
-order(issues, totalRuns);
+order(issues, totalRuns);   // sorts into sections; only the task issues get a priority band
 const nPeople = new Set(results.map(r => r.pid)).size;
 // 2b. Does the chosen screenshot actually show the issue? Look at the issue's screenshots together and keep the one that does; show none if none does.
 const SHOT_SCHEMA = { type: 'object', additionalProperties: false, properties: { best: { type: 'integer' }, reason: { type: 'string' } }, required: ['best', 'reason'] };
 if (provider && usedModel && !saved) {
   for (const i of issues) {
-    const cands = [i.shotCandidate, ...(i.evidenceCandidates || [])].filter(c => c?.shot && fs.existsSync(path.join(runDir, c.shot)));
+    // screenshots where the thing is marked come first: the report points at that control, so the screenshot has to show it
+    const cands = [i.shotCandidate, ...(i.evidenceCandidates || [])].filter(c => c?.shot && fs.existsSync(path.join(runDir, c.shot))).sort((a, b) => !!b.marks?.length - !!a.marks?.length);
     const uniq = [...new Map(cands.map(c => [c.shot, c])).values()].slice(0, 5);
     if (!uniq.length) continue;
     try {
@@ -79,66 +81,284 @@ if (provider && usedModel && !saved) {
 if (!saved) fs.writeFileSync(path.join(runDir, 'issues.json'), JSON.stringify({ issues: issues.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped }, null, 1));
 
 // 3. render
-const images = new Map();   // file -> css variable name
-const varFor = rel => { if (!rel) return null; if (!images.has(rel)) { const f = path.join(runDir, rel); if (!fs.existsSync(f)) return null; images.set(rel, '--i' + images.size); } return images.get(rel); };
-const boxes = (cell) => (cell.flags || []).filter(f => f.box && f.box.y < cell.viewport.h && f.box.x < cell.viewport.w).slice(0, 12).map(f => `<span class="box" title="${esc(f.kind)}" style="left:${(f.box.x / cell.viewport.w * 100).toFixed(2)}%;top:${(f.box.y / cell.viewport.h * 100).toFixed(2)}%;width:${Math.min(100, f.box.w / cell.viewport.w * 100).toFixed(2)}%;height:${Math.min(100, f.box.h / cell.viewport.h * 100).toFixed(2)}%"></span>`).join('');
-const shot = (rel, vp, extra = '', cls = 'shot', label = 'Screenshot') => { const v = varFor(rel); const ar = (vp?.w || 4) / (vp?.h || 3); return v ? `<div class="${cls}" role="img" aria-label="${esc(label)}" style="--ar:${ar.toFixed(4)};background-image:var(${v})">${extra}</div>` : ''; };
+const rid = r => `${r.pid}__${r.size}__r${r.r}`;
+const memo = new Map();
+const cached = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k); };
+const runJson = id => cached('run:' + id, () => readJson(path.join(runDir, 'runs', id, 'run.json'), {}));
+const stepsOf = id => cached('steps:' + id, () => readJson(path.join(runDir, 'runs', id, 'steps.json'), []));
+const sizeLabel = z => presets.presets[z]?.label || z;
+const roleOf = pid => short(people.find(p => p.id === pid)?.role || pid);
+const trunc = (t, n) => { t = String(t ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n).replace(/\s+\S*$/, '') + '…' : t; };
+const pct = n => Math.round(n * 100) / 100;
 const order_ = Object.keys(presets.presets);
+
+// ---- pictures: each file is embedded once, shrunk (see shrink() below), and shown through CSS variables ----
+const BIG_W = 1400, THUMB_W = 900, JPEG_QUALITY = 0.72, POOL = 4;
+const images = new Map();   // file -> { v: css variable, maxW: widest use, w, h: size of the original in pixels }
+const pngSize = rel => cached('png:' + rel, () => { try { const fd = fs.openSync(path.join(runDir, rel), 'r'); const b = Buffer.alloc(24); fs.readSync(fd, b, 0, 24, 0); fs.closeSync(fd); return b.toString('latin1', 1, 4) === 'PNG' ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null; } catch { return null; } });
+const useImage = (rel, maxW) => { if (!rel) return null; const d = pngSize(rel); if (!d) return null; let e = images.get(rel); if (!e) images.set(rel, e = { v: '--i' + images.size, maxW: 0, ...d }); e.maxW = Math.max(e.maxW, maxW); return e; };
+const cellViewport = rel => grid.find(g => 'sweep/' + g.shot === rel)?.viewport;
+
+// The marks of one picture, drawn over a part of it (`rect`, in CSS px of the window). A mark is { box, label }; its box is in CSS px.
+// Only the first mark carries a label tag, unless there are several different ones: then each gets a number (and a legend lists them).
+function hls(marks, rect, { tags = true, numbered = false, cls = '' } = {}) {
+  return marks.map((m, k) => {
+    const b = m.box, x0 = Math.max(b.x, rect.x), y0 = Math.max(b.y, rect.y), x1 = Math.min(b.x + b.w, rect.x + rect.w), y1 = Math.min(b.y + b.h, rect.y + rect.h);
+    if (x1 <= x0 || y1 <= y0) return '';
+    const l = (x0 - rect.x) / rect.w * 100, t = (y0 - rect.y) / rect.h * 100, w = (x1 - x0) / rect.w * 100, h = (y1 - y0) / rect.h * 100;
+    const below = t < 14 && t + h < 80, right = l + w / 2 > 55;
+    const tag = tags && (numbered || k === 0) ? `<span class="hl-tag ${below ? 'b' : 'a'} ${right ? 'r' : 'l'}${numbered ? ' n' : ''}">${numbered ? k + 1 : esc(m.label)}</span>` : '';
+    return `<span class="hl${k && !numbered ? ' sec' : ''}${cls ? ' ' + cls : ''}" data-box="${b.x},${b.y},${b.w},${b.h}"${cls && m.label ? ` title="${esc(m.label)}"` : ''} style="left:${pct(l)}%;top:${pct(t)}%;width:${pct(w)}%;height:${pct(h)}%">${tag}</span>`;
+  }).join('');
+}
+
+let viewN = 0;
+// A picture of a screenshot (the whole screen, or a crop around the first mark) with its marks drawn on it, plus the full-screen version for the lightbox.
+//   rel, vp: the file and the window size (CSS px) it was taken at. marks: [{ box, label }]. title: what a screen reader and the lightbox say.
+//   rect: a fixed part to show. whole: show the whole screen. src: 'big' (evidence, up to 1400 px) or 'thumb' (up to 900 px). textLink: a "See the whole screen" link is shown too.
+//   hlCls: style of the marks ('flag' for the size-check overview). legend: extra html in the lightbox.
+function view({ rel, vp, marks = [], title, rect = null, whole = false, src = 'thumb', tags = true, bigTags = true, cls = '', hlCls = '', textLink = false, legend = '' }) {
+  const e = useImage(rel, src === 'big' ? BIG_W : THUMB_W); if (!e) return null;
+  const fw = vp?.w || e.w, frame = { w: fw, h: e.h * fw / e.w };
+  const ms = marks.filter(m => m?.box).slice(0, 12);
+  const same = ms.length > 1 && ms.every(m => m.label === ms[0].label), numbered = ms.length > 1 && !same && !hlCls;
+  const shown = ms.map((m, k) => k === 0 && same && !hlCls ? { ...m, label: `${m.label} (+${ms.length - 1} more on this screen)` } : m);
+  const crop = whole ? null : rect || (ms[0] ? cropRect(ms[0].box, frame) : null);
+  const area = crop || { x: 0, y: 0, w: frame.w, h: frame.h }, whole_ = { x: 0, y: 0, w: frame.w, h: frame.h };
+  const bg = crop ? `background-size:${pct(frame.w / crop.w * 100)}% auto;background-position:${frame.w > crop.w ? pct(crop.x / (frame.w - crop.w) * 100) : 0}% ${frame.h > crop.h ? pct(crop.y / (frame.h - crop.h) * 100) : 0}%` : 'background-size:100% 100%';
+  const id = ++viewN, v = e.v, wv = v.replace('--i', '--w'), fr = `${pct(frame.w)},${pct(frame.h)}`;
+  const leg = numbered ? `<ol class="legend">${ms.map((m, k) => `<li><span class="hl-tag n">${k + 1}</span> ${esc(m.label)}</li>`).join('')}</ol>` : '';
+  const thumb = `<a class="open" id="v${id}" href="#lb-${id}" aria-label="Enlarge: ${esc(title)}"${textLink ? ' tabindex="-1"' : ''} style="--ar:${(area.w / area.h).toFixed(4)}"><div class="shot ${cls}" role="img" aria-label="${esc(title)}" data-frame="${fr}"${crop ? ` data-crop="${crop.x},${crop.y},${crop.w},${crop.h}"` : ''} style="background-image:var(${v});${bg}">${hls(shown, area, { tags, numbered, cls: hlCls })}</div></a>`;
+  const big = `<div class="lb" id="lb-${id}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><a class="lb-bg" href="#v${id}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#v${id}">Close</a><p class="cap">${esc(title)}</p><div class="shot big" role="img" aria-label="${esc(title)}" data-frame="${fr}" style="--ar:${(frame.w / frame.h).toFixed(4)};--mw:var(${wv});background-image:var(${v});background-size:100% 100%">${hls(shown, whole_, { tags: bigTags, numbered, cls: hlCls })}</div>${leg}${legend}</div></div>`;
+  return { id, thumb, big, legend: leg, crop, link: `<a class="open-text" href="#lb-${id}">See the whole screen</a>`, marks: ms.length };
+}
+
+// ---- evidence: what each issue is about, shown on the screenshot ----
+const provenance = c => c.source === 'walkthrough' ? `Step ${c.step ?? '?'} of a run by ${esc(roleOf(String(c.run || '').split('__')[0]))}, ${esc(sizeLabel(c.size))} <span class="dim">(the screen before the action)</span>` : `Screen “${esc(c.screen)}” at ${esc(sizeLabel(c.size))}${c.viewport ? ` <span class="dim">(${c.viewport.w}x${c.viewport.h})</span>` : ''}`;
+const sameBox = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+function pickEvidence(i) {
+  if (i.noShot) return null;
+  const cands = [i.shotCandidate, ...(i.evidenceCandidates || [])].filter(c => c?.shot && fs.existsSync(path.join(runDir, c.shot)));
+  const pick = cands.find(c => c.marks?.length && c === i.shotCandidate) || cands.find(c => c.marks?.length) || cands[0];
+  if (!pick) return null;
+  const marks = []; for (const m of [...(pick.marks || []), ...cands.filter(c => c.shot === pick.shot).flatMap(c => c.marks || [])]) if (!marks.some(x => sameBox(x.box, m.box))) marks.push(m);
+  return { pick, marks: marks.slice(0, 8), offscreen: !marks.length && cands.some(c => c.shot === pick.shot && c.offscreen) };
+}
+function evidenceHtml(i, label, { cls = '' } = {}) {
+  const ev = pickEvidence(i); if (!ev) return '';
+  const { pick, marks } = ev, vp = pick.viewport || cellViewport(pick.shot);
+  const v = view({ rel: pick.shot, vp, marks, title: `${label}: ${i.title}${marks[0] ? `. Highlighted: ${marks[0].label}` : ''}`, src: 'big', textLink: true, cls });
+  if (!v) return '';
+  const quote = pick.source === 'copy review' && !marks.length ? String(pick.text || '').match(/^"(.*?)" \(/)?.[1] : '';
+  const note = marks.length ? '' : ev.offscreen ? '<p class="nopt">Not visible in this screenshot: what was flagged sits outside the window.</p>' : `<p class="nopt">No single control to point at.${quote ? ` Quoted text: “${esc(trunc(quote, 90))}”.` : ''}</p>`;
+  return `<figure class="ev">${v.thumb}<figcaption>${provenance(pick)}${v.legend}${note}<span class="more">${v.link}</span></figcaption></figure>${v.big}`;
+}
+
+// What a step did, in a few words.
+function describeResult(s) {
+  const res = String(s.result || ''), past = { click: 'clicked', type: 'typed', select: 'chose', hover: 'hovered', drag: 'dragged' }[s.action];
+  if (s.action === 'done') return 'said it was done';
+  if (s.action === 'give_up') return 'gave up';
+  if (/timeout|timed out/i.test(res)) return 'timed out';
+  if (/^could not/i.test(res)) return 'did not work';
+  if (/no control on the screen matched|nothing visible matched/i.test(res)) return 'no matching control';
+  if (/greyed out/i.test(res)) return 'control was greyed out';
+  if (past && /^(click|type|select|hover|drag) on /.test(res)) return `${past}${s.changed === true ? ', page changed' : s.changed === false ? ', page did not change' : ''}`;
+  return trunc(res || s.note || 'no result recorded', 70);
+}
+// Up to 3 consecutive steps of one run, the ones that hold most of the issue's evidence, each with its screenshot cropped around what was acted on.
+function stripHtml(i, label) {
+  const ev = (i.evidenceCandidates || []).filter(c => c.source === 'walkthrough' && c.run && c.step != null);
+  if (!ev.length) return '';
+  const byRun = new Map(); for (const c of ev) byRun.set(c.run, [...(byRun.get(c.run) || []), c.step]);
+  const [runId, evSteps] = [...byRun.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+  const steps = stepsOf(runId).filter(s => s.shot && pngSize(`runs/${runId}/${s.shot}`));
+  if (steps.length < 2) return '';
+  let start = 0, best = -1;
+  for (let k = 0; k <= Math.max(0, steps.length - 3); k++) { const n = steps.slice(k, k + 3).filter(s => evSteps.includes(s.step)).length; if (n > best) { best = n; start = k; } }
+  const win = steps.slice(start, start + 3), [pid, size, rn] = runId.split('__');
+  const items = win.map(s => {
+    const rel = `runs/${runId}/${s.shot}`, vp = s.viewport || runJson(runId).window, m = stepMark(s, vp);
+    const cap = `Step ${s.step}: ${trunc(s.intention || s.action, 90)} → ${describeResult(s)}`;
+    const v = view({ rel, vp, marks: m.marks, title: `${label}, ${cap}`, src: 'thumb', tags: false, cls: 'step' });
+    if (!v) return '';
+    return `<li class="${evSteps.includes(s.step) ? 'hit' : ''}">${v.thumb}<p class="scap">${esc(cap)}${m.marks.length ? '' : m.offscreen ? ' <span class="dim">(the control was outside the window)</span>' : ''}</p>${v.big}</li>`;
+  }).join('');
+  return items ? `<div class="strip"><p class="strip-h"><b>One run, step by step.</b> ${esc(roleOf(pid))}, ${esc(sizeLabel(size))}, run ${esc(String(rn).replace(/^r/, ''))}: steps ${win[0].step} to ${win[win.length - 1].step}. Each picture is the screen before that step, around what the synthetic persona acted on.</p><ol>${items}</ol></div>` : '';
+}
+
+const issueCard = (i, n, kind) => {
+  const label = kind === 'task' ? `Issue ${n + 1}` : `Possible tool problem ${n + 1}`, anchor = `${kind === 'task' ? 'issue' : 'tool'}-${n}`;
+  const ev = evidenceHtml(i, label), strip = stripHtml(i, label), total = totalRuns;
+  const counts = [i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} synthetic personas: ${i.personas.map(x => esc(roleOf(x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(sizeLabel(s))).join(', ') : '', i.runsWith >= 2 && (i.routes || []).length === 1 ? `all began the same way (${esc(i.routes[0])}), so this counts as one cause` : ''].filter(Boolean).join(' &middot; ');
+  return `<article class="issue ${kind === 'task' ? 'r' + i.rank : 'tool'}" id="${anchor}"><div class="num" aria-hidden="true">${kind === 'task' ? n + 1 : 'T' + (n + 1)}</div><div class="body${ev ? '' : ' noev'}"><div class="txt">
+  <p class="meta">${kind === 'task' ? `<span class="tag t${i.rank}">${esc(i.band)}</span>` : '<span class="tag">Probably the tool, not the site</span>'} ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.theme && i.theme !== 'other' ? ` <span class="tag">${esc(i.theme)}</span>` : ''}</p>
+  <h3>${esc(i.title)}</h3>
+  <p class="counts dim">${counts}</p>
+  <p class="what">${esc(i.what)}</p>
+  ${i.noShot ? `<p class="dim">No saved screenshot clearly shows this (${esc(i.noShot)}).</p>` : ''}
+  <div class="notes"><p><b>Why it might matter.</b> ${esc(i.why)}</p>
+  ${(i.alternative_explanations || []).length ? `<details class="alt"${kind === 'tool' ? ' open' : ''}><summary>Other explanations (${i.alternative_explanations.length})</summary><ul>${i.alternative_explanations.map(a => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}</div>
+  <p class="check"><b>Check with real users.</b> ${esc(i.question_for_people)}</p></div>${ev}${strip}</div></article>`;
+};
+
+// ---- the sections ----
+const taskIssues = issues.filter(i => i.section === 'task'), toolIssues = issues.filter(i => i.section === 'tool');
+const pageEntries = pageChecks(issues, grid, order_);
+const taskHtml = taskIssues.map((i, n) => issueCard(i, n, 'task')).join('');
+const toolHtml = toolIssues.map((i, n) => issueCard(i, n, 'tool')).join('');
+const checksHtml = pageEntries.map((k, n) => {
+  const v = k.rep && view({ rel: k.rep.shot, vp: k.rep.viewport, marks: k.rep.marks, title: `Page check ${n + 1}: ${k.title}${k.rep.marks[0] ? `. Highlighted: ${k.rep.marks[0].label}` : ''}`, src: 'big', textLink: true });
+  const note = !v ? '' : k.rep.marks.length ? '' : '<p class="nopt">Not visible in this screenshot: the flagged controls sit outside the window.</p>';
+  const ev = v ? `<figure class="ev">${v.thumb}<figcaption>Screen “${esc(k.rep.screen)}” at ${esc(sizeLabel(k.rep.size))}${note}<span class="more">${v.link}</span></figcaption></figure>${v.big}` : '';
+  return `<article class="issue pc" id="check-${n}"><div class="num" aria-hidden="true">P${n + 1}</div><div class="body${ev ? '' : ' noev'}"><div class="txt"><p class="meta"><span class="tag">${esc(k.label)}</span> <span class="tag">size check</span></p><h3>${esc(k.title)}</h3>
+  <p class="counts dim">${k.flags} flag${k.flags === 1 ? '' : 's'} on ${k.screens.length} screen${k.screens.length === 1 ? '' : 's'}, at: ${k.sizes.map(z => esc(sizeLabel(z))).join(', ')}${k.hidden ? (k.hidden === k.flags ? '. All of them sit outside the window, so none can be drawn' : `. ${k.hidden} of them sit outside the window and are not drawn`) : ''}.</p>
+  ${k.why ? `<p class="notes"><b>Why it might matter.</b> ${esc(k.why)}</p>` : ''}${k.question ? `<p class="check"><b>Check with real users.</b> ${esc(k.question)}</p>` : ''}</div>${ev}</div></article>`;
+}).join('');
+
+// Where the runs ended: from outcome.json (a model judged each distinct end page) or, without it, from what each run recorded.
+const outcomeFile = readJson(path.join(runDir, 'outcome.json'), null);
+const judged = !!outcomeFile?.groups?.length;
+const goal = outcomeFile?.goal || readYaml(path.join(runDir, 'inputs/task.yaml'))?.task?.goal || '';
+const noEnd = ['error', 'blocked_by_check'];
+const completed = results.filter(r => !noEnd.includes(r.outcome));
+const titleFromUrl = u => { try { const x = new URL(u); const last = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || x.hostname); return last.replace(/^\d+-/, '').replace(/[-_+]+/g, ' ').replace(/^./, c => c.toUpperCase()); } catch { return String(u || ''); } };
+const pathOf = u => { try { const x = new URL(u); return trunc(decodeURIComponent(x.pathname + x.search), 80); } catch { return trunc(u, 80); } };
+const keyOf = u => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return String(u); } };
+const finalShotOf = id => { const j = runJson(id), rel = `runs/${id}/${j.final_shot || 'steps/final.png'}`; return pngSize(rel) ? rel : null; };
+const groups = (judged ? outcomeFile.groups.map(g => ({ url: g.final_url, title: g.final_title, runs: g.runs || [], count: g.count ?? (g.runs || []).length, met: g.met || 'unknown', why: g.why, shot: g.shot })) : (() => {
+  const by = new Map();
+  for (const r of completed) { const u = r.final_url || runJson(rid(r)).final_url; if (!u) continue; const k = keyOf(u); if (!by.has(k)) by.set(k, { url: u, title: null, runs: [] }); by.get(k).runs.push(rid(r)); }
+  return [...by.values()].map(g => ({ ...g, title: g.runs.map(id => runJson(id).final_title).find(Boolean) || null, count: g.runs.length, met: 'not judged', shot: g.runs.map(finalShotOf).find(Boolean) || null }));
+})()).sort((a, b) => b.count - a.count);
+const MET = { yes: 'Yes', partly: 'Partly', no: 'No', unknown: 'Unknown', 'not judged': 'Not judged' };
+const doneLab = { finished: 'claimed done', success: 'claimed done', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early' };
+const gTitle = g => g.title || titleFromUrl(g.url);
+const outcomeSentence = (() => {
+  const n = groups.reduce((a, g) => a + g.count, 0), top = groups.slice(0, 3), rest = groups.slice(3);
+  const parts = top.map((g, k) => `${g.count} ${k ? 'on' : 'ended on'} “${esc(trunc(gTitle(g), 70))}”`);
+  if (rest.length) parts.push(`${rest.reduce((a, g) => a + g.count, 0)} on ${rest.length} other page${rest.length > 1 ? 's' : ''}`);
+  const lost = results.length - completed.length;
+  return `${completed.length} run${completed.length === 1 ? '' : 's'} completed${groups.length ? `; ${parts.join(', ')}` : ''}.${lost ? ` ${lost} more run${lost === 1 ? '' : 's'} ended with a tool error or a human check and ${lost === 1 ? 'has' : 'have'} no end page.` : ''}${n && n < completed.length ? ` ${completed.length - n} completed without a recorded end page.` : ''}`;
+})();
+const outcomeRows = groups.map(g => {
+  const ids = g.runs.length ? g.runs : [], rs = ids.map(id => results.find(r => rid(r) === id)).filter(Boolean), by = {}; for (const r of rs) by[doneLab[r.outcome] || r.outcome] = (by[doneLab[r.outcome] || r.outcome] || 0) + 1;
+  const shotRel = g.shot && pngSize(g.shot) ? g.shot : null, runOf = shotRel ? shotRel.split('/')[1] : null, rw = runOf ? runJson(runOf).window : null;
+  const frameW = rw?.w || (shotRel ? pngSize(shotRel).w / (runJson(runOf).dpr || 2) : 0);
+  const v = shotRel && view({ rel: shotRel, vp: rw || { w: frameW, h: pngSize(shotRel).h / pngSize(shotRel).w * frameW }, title: `Final screen of a run that ended on “${gTitle(g)}”`, rect: { x: 0, y: 0, w: frameW, h: Math.min(pngSize(shotRel).h / pngSize(shotRel).w * frameW, Math.max(200, frameW * 0.62)) }, src: 'thumb', textLink: true, cls: 'final' });
+  const verdict = g.met === 'not judged' ? '<span class="verdict v-none">Not judged</span>' : `<span class="verdict v-${esc(g.met)}">${esc(MET[g.met] || 'Unknown')}</span> <span class="dim">judged by a model, not verified</span>${g.why ? `<br><span class="why">${esc(g.why)}</span>` : ''}`;
+  return `<tr><td data-label="End page"><b>${esc(gTitle(g))}</b><br><span class="dim path">${esc(pathOf(g.url))}</span>${g.runs.length && g.runs.length <= 12 && groups.length > 1 && g !== groups[0] ? `<details class="alt"><summary>Which runs</summary><ul>${g.runs.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</td>
+    <td data-label="Runs"><b>${g.count}</b>${Object.keys(by).length ? `<br><span class="dim">${Object.entries(by).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}</td>
+    <td data-label="Goal met?">${verdict}</td>
+    <td data-label="Final screen">${v ? `${v.thumb}<span class="more">${v.link}</span>${v.big}` : '<span class="dim">No final screenshot was saved for this run folder.</span>'}</td></tr>`;
+});
+const outcomeHtml = results.length ? `<section class="part" id="outcome"><h2>Where the runs ended</h2>
+<p class="lead"><b>${outcomeSentence}</b></p>
+<p class="lead dim">${goal ? `Goal: ${esc(String(goal).replace(/[.\s]+$/, ''))}. ` : ''}${judged ? 'Whether an end page meets the goal was judged by a model from the page text and screenshot, once for each different end page. It was not verified by anyone.' : 'This folder has no outcome.json, so nothing here says whether these pages meet the goal. Run <code>sw outcome</code> on this folder to have a model judge each end page.'} “Claimed done” only means the synthetic persona said it was finished. Counts are runs, not rates.</p>
+${groups.length ? `<div class="scroll"><table class="outcome"><thead><tr><th scope="col">End page</th><th scope="col">Runs</th><th scope="col">Goal met? <span class="dim">${judged ? '(judged by a model, not verified)' : '(not judged)'}</span></th><th scope="col">Final screen</th></tr></thead><tbody>${outcomeRows.join('')}</tbody></table></div>` : '<p class="dim">No run recorded an end page.</p>'}</section>` : '';
+
+// ---- screens by size ----
+const kindLabel = k => FLAGS[k]?.label || k;
 const screens = [...new Set(grid.map(c => c.screen))];
 const sheet = screens.map((sc, si) => {
   const cells = grid.filter(c => c.screen === sc && !c.error).sort((a, b) => order_.indexOf(a.size) - order_.indexOf(b.size));
   const errs = grid.filter(c => c.screen === sc && c.error);
-  return `<section class="screen"><h3>${esc(sc)}</h3><div class="row">${cells.map((c, k) => { const id = `${si}-${k}`; const nflags = new Set((c.flags || []).map(f => f.kind)).size; const lab = `${sc} at ${presets.presets[c.size]?.label || c.size}`;
-    return `<figure id="f-${id}"><a class="open" href="#lb-${id}" aria-label="Enlarge: ${esc(lab)}">${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot thumb', 'Screenshot: ' + lab)}</a><figcaption>${esc(presets.presets[c.size]?.label || c.size)} <span class="dim">${c.viewport.w}x${c.viewport.h}${c.zoom && c.zoom !== 1 ? ', zoom ' + c.zoom : ''}</span><br>${nflags ? `<span class="warn">${nflags} kind${nflags > 1 ? 's' : ''} of flag</span>` : '<span class="ok">no flags</span>'}</figcaption></figure><div class="lb" id="lb-${id}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#f-${id}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#f-${id}">Close</a><p class="cap">${esc(lab)}</p>${shot('sweep/' + c.shot, c.viewport, boxes(c), 'shot big', 'Screenshot: ' + lab)}</div></div>`; }).join('')}</div>${errs.length ? `<p class="dim">Could not load at: ${errs.map(e => esc(e.size)).join(', ')}.</p>` : ''}</section>`;
+  return `<section class="screen"><h3>${esc(sc)}</h3><div class="row">${cells.map(c => {
+    const lab = `${sc} at ${sizeLabel(c.size)}`, flags = c.flags || [], nflags = new Set(flags.map(f => f.kind)).size;
+    const marks = flags.map(f => ({ box: flagBox(f, c.viewport), label: kindLabel(f.kind) })).filter(m => m.box).slice(0, 12);
+    const outside = flags.filter(f => f.offscreen || (f.box && !flagBox(f, c.viewport))).length;
+    const kinds = {}; for (const m of marks) kinds[m.label] = (kinds[m.label] || 0) + 1;
+    const legend = `<p class="cap2">${marks.length ? `Red boxes mark what the checks flagged here: ${Object.entries(kinds).map(([k, n]) => `${esc(k)} (${n})`).join(', ')}.` : 'Nothing flagged here is inside the window.'}${outside ? ` ${outside} more flag${outside > 1 ? 's' : ''} sit${outside > 1 ? '' : 's'} outside the window and cannot be drawn.` : ''}</p>`;
+    const v = view({ rel: 'sweep/' + c.shot, vp: c.viewport, marks, title: `Screenshot: ${lab}`, whole: true, src: 'thumb', tags: false, bigTags: false, cls: 'thumb', hlCls: 'flag', legend });
+    return `<figure id="f-${si}-${c.size}">${v ? v.thumb : '<span class="dim">No screenshot saved.</span>'}<figcaption>${esc(sizeLabel(c.size))} <span class="dim">${c.viewport.w}x${c.viewport.h}${c.zoom && c.zoom !== 1 ? ', zoom ' + c.zoom : ''}</span><br>${nflags ? `<span class="warn">${nflags} kind${nflags > 1 ? 's' : ''} of flag</span>` : '<span class="ok">no flags</span>'}${outside ? `<br><span class="dim">${outside} outside the window, not drawn</span>` : ''}</figcaption></figure>${v ? v.big : ''}`;
+  }).join('')}</div>${errs.length ? `<p class="dim">Could not load at: ${errs.map(e => esc(e.size)).join(', ')}.</p>` : ''}</section>`;
 }).join('');
 
-const issueHtml = issues.map((i, n) => { const c = i.shotCandidate || {}; const vp = c.viewport || grid.find(g => g.shot === (c.shot || '').replace('sweep/', ''))?.viewport; const total = totalRuns;
-  const lab = `Screenshot for issue ${n + 1}: ${i.title}`;
-  const sh = c.shot ? shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot issue-shot', lab) : '';
-  const big = c.shot ? `<div class="lb" id="ib-${n}" role="dialog" aria-modal="true" aria-label="${esc(lab)}"><a class="lb-bg" href="#issue-${n}" tabindex="-1" aria-hidden="true"></a><div class="lb-in"><a class="close" href="#issue-${n}">Close</a><p class="cap">Issue ${n + 1}: ${esc(i.title)}</p>${shot(c.shot, vp || { w: 4, h: 3 }, c.box && vp ? boxes({ flags: [{ box: c.box }], viewport: vp }) : '', 'shot big', lab)}</div></div>` : '';
-  return `<article class="issue r${i.rank}" id="issue-${n}"><div class="num" aria-hidden="true">${n + 1}</div><div class="body">
-  <p class="meta"><span class="tag t${i.rank}">${esc(i.band)}</span> ${i.foundBy.map(f => `<span class="tag">${esc(f)}</span>`).join(' ')}${i.theme && i.theme !== 'other' ? ` <span class="tag">${esc(i.theme)}</span>` : ''}</p>
-  <h3>${esc(i.title)}</h3>
-  <p class="counts dim">${[i.runsWith && total ? `${i.runsWith} of ${total} runs` : '', nPeople > 1 && i.personas?.length ? `${i.personas.length} of ${nPeople} synthetic personas: ${i.personas.map(x => esc(short(people.find(p => p.id === x)?.role || x))).join(', ')}` : '', i.sizes.length ? i.sizes.map(s => esc(presets.presets[s]?.label || s)).join(', ') : '', i.runsWith >= 2 && (i.routes || []).length === 1 ? `all began the same way (${esc(i.routes[0])}), so this counts as one cause` : ''].filter(Boolean).join(' &middot; ')}</p>
-  <p class="what">${esc(i.what)}</p>
-  ${i.noShot ? `<p class="dim">No saved screenshot clearly shows this (${esc(i.noShot)}).</p>` : ''}${sh ? `<a class="open shot-link" style="--ar:${((vp?.w || 4) / (vp?.h || 3)).toFixed(4)}" href="#ib-${n}" aria-label="Enlarge: ${esc(lab)}">${sh}</a>` : ''}
-  <div class="notes"><p><b>Why it might matter.</b> ${esc(i.why)}</p>
-  ${(i.alternative_explanations || []).length ? `<details class="alt"><summary>Other explanations (${i.alternative_explanations.length})</summary><ul>${i.alternative_explanations.map(a => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}${i.demoted ? `<p class="dim">${esc(i.demoted)}</p>` : ''}</div>
-  <p class="check"><b>Check with real users.</b> ${esc(i.question_for_people)}</p></div>${big}</article>`; }).join('');
-
+// ---- how the personas fared ----
 const runsTable = results.length ? `<div class="scroll"><table><thead><tr><th>Persona</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr></thead><tbody>${results.map(r => `<tr><td>${esc(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="dim">No walkthrough runs in this report.</p>';
-for (const r of results) { if (r.outcome === 'error' && readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}).tool_stop_step == null) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) was stopped by a human check and was not completed.`); }
-for (const r of results) { const rj = readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}); if (rj.blocked_navigations?.length) {
+for (const r of results) { if (r.outcome === 'error' && runJson(rid(r)).tool_stop_step == null) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) was stopped by a human check and was not completed.`); }
+for (const r of results) { const rj = runJson(rid(r)); if (rj.blocked_navigations?.length) {
   const hosts = rj.blocked_navigations, local = hosts.filter(h => isPrivateHost(h) || !/^[\w.-]+$/.test(h));
   problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) tried to open ${hosts.join(', ')} and the tool blocked it, so what happened next says nothing about the app. ` + (local.length ? `${local.join(', ')} is on the local network or is not a web page; the tool blocks that unless the adapter lists the host by name in allowedHosts.` : `The adapter's allowedHosts did not include it; add it, or use ["*"] to follow links to any web site.`)); } }
-for (const r of results) { if (readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {}).net_error) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
+for (const r of results) { if (runJson(rid(r)).net_error) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
 for (const c of grid.filter(c => c.error)) problems.push(`Screen "${c.screen}" could not be loaded at ${c.size}: ${c.error}.`);
-for (const sz of [...new Set(results.map(r => r.size))]) { const want = presets.presets[sz]; const rj = results.filter(r => r.size === sz).map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), {})).find(x => x.window); if (want && rj && (Math.abs(rj.window.w - want.width) > want.width * 0.05 || Math.abs(rj.window.h - want.height) > want.height * 0.15)) problems.push(`Size "${sz}" was meant to be ${want.width}x${want.height} but the browser window was ${rj.window.w}x${rj.window.h}, so its results describe that window instead.`); }
-const firstRun = results.map(r => readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'run.json'), null)).find(Boolean);
+for (const sz of [...new Set(results.map(r => r.size))]) { const want = presets.presets[sz]; const rj = results.filter(r => r.size === sz).map(r => runJson(rid(r))).find(x => x.window); if (want && rj && (Math.abs(rj.window.w - want.width) > want.width * 0.05 || Math.abs(rj.window.h - want.height) > want.height * 0.15)) problems.push(`Size "${sz}" was meant to be ${want.width}x${want.height} but the browser window was ${rj.window.w}x${rj.window.h}, so its results describe that window instead.`); }
+const firstRun = results.map(r => runJson(rid(r))).find(j => j.provider || j.window);
 const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);
 // Banners and pop-ups the tool cleared before looking, so the screens above are shown without them.
 const clears = new Map();
 const addClear = d => { const k = `${d.kind}: ${d.label}`; clears.set(k, (clears.get(k) || 0) + 1); };
 for (const c of grid) (c.dismissed || []).forEach(addClear);
-for (const r of results) for (const st of readJson(path.join(runDir, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), [])) (st.dismissed || []).forEach(addClear);
+for (const r of results) for (const st of stepsOf(rid(r))) (st.dismissed || []).forEach(addClear);
 const clearsHtml = clears.size ? '<ul>' + [...clears.entries()].map(([k, n]) => `<li>${esc(k)}, clicked ${n} time${n > 1 ? 's' : ''}</li>`).join('') + '</ul><p class="dim">Cookie banners get "reject" or "necessary only" where offered, otherwise "accept". These were cleared automatically so they would not block the checks; a banner that covers the page is a design question in its own right.</p>' : '<p class="dim">None.</p>';
 const onePerson = persona => `<p><b>${esc(persona.role)}</b><br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}.</p>${people.length > 1 ? '' : '<p class="dim">Everything about this persona is the test author\'s assumption, not data about real users.</p>'}`;
 const personaHtml = people.length ? people.map(onePerson).join('<hr>') + '<p class="dim">Everything about these synthetic personas is the test author\'s assumption, not data about real users.</p>' : '<p class="dim">No persona (size and wording checks only).</p>';
+const peopleTable = (() => { const ps = [...new Set(results.map(r => r.pid))], sz = [...new Set(results.map(r => r.size))].sort((a, b) => order_.indexOf(a) - order_.indexOf(b)); const lab = { finished: 'claimed done', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early', error: 'tool error', blocked_by_check: 'human check' };
+  return `<table class="people"><thead><tr><th scope="col">Persona</th>${sz.map(z => `<th scope="col">${esc(sizeLabel(z))}</th>`).join('')}</tr></thead><tbody>${ps.map(pid => `<tr><th scope="row">${esc((r => r.length > 70 ? r.slice(0, 70).replace(/\s+\S*$/, '') + '…' : r)(people.find(x => x.id === pid)?.role || pid))}</th>${sz.map(z => { const rs = results.filter(r => r.pid === pid && r.size === z); return `<td data-label="${esc(sizeLabel(z))}">${rs.length > 1 ? (() => { const by = {}; for (const r of rs) by[r.outcome] = (by[r.outcome] || 0) + 1; const mixed = Object.keys(by).length > 1; return Object.entries(by).map(([o, n]) => `${n} ${esc(lab[o] || o)}`).join(', ') + ` <span class="dim">(${rs.length} repeats)</span>` + (mixed ? ' <span class="tag">repeats disagreed</span>' : ''); })() : rs.length ? rs.map(r => esc(lab[r.outcome] || r.outcome) + (r.steps ? ` (${r.steps})` : '')).join(', ') : '<span class="dim">no run</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`; })();
 
 // Lint: a screenshot that is almost blank (a loading splash, an empty page) is flagged, whatever picked it.
 const thin = rel => { try { const b = fs.readFileSync(path.join(runDir, rel)); const w = b.readUInt32BE(16), h = b.readUInt32BE(20); return b.length / (w * h) < 0.012; } catch { return false; } };
 const suspectCells = grid.filter(c => !c.error && (thin('sweep/' + c.shot) || ((c.controlNames || []).length < 3 && (c.text || '').length < 200)));
 for (const c of suspectCells) problems.push(`The screenshot of "${c.screen}" at ${c.size} looks almost blank (a loading screen?); do not trust the flags or findings drawn from it.`);
-for (const rel of images.keys()) if (!rel.startsWith('sweep/') && thin(rel)) problems.push(`A screenshot shown with an issue (${rel}) looks almost blank (a loading screen?).`);
+for (const rel of images.keys()) if (!rel.startsWith('sweep/') && thin(rel)) problems.push(`A screenshot shown in this report (${rel}) looks almost blank (a loading screen?).`);
 const lintBanner = grid.length && suspectCells.length / grid.filter(c => !c.error).length > 0.5 ? '<div class="banner alert"><b>Check the screenshots before using this report.</b> More than half of the size-check screens look blank or like a loading screen.</div>' : '';
 if (lintBanner) console.error('WARNING: more than half of the size-check screenshots look blank (loading screen?).');
-const css = [...images.entries()].map(([rel, v]) => `${v}:url(data:image/png;base64,${fs.readFileSync(path.join(runDir, rel)).toString('base64')})`).join(';');
+
+// ---- shrink the pictures ----
+// Each screenshot is redrawn in a headless browser at the width it needs (1400 px where it is evidence, 900 px for overview thumbnails) and embedded as
+// JPEG, or as PNG where that is smaller (flat pages) or the file is tiny. A full-size PNG is about 900 KB; a shrunk one is about 100 KB.
+const RESIZE = async ({ b64, maxW, q, srcBytes }) => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const tw = Math.min(img.naturalWidth, maxW), th = Math.max(1, Math.round(img.naturalHeight * tw / img.naturalWidth));
+  let src = img, sw = img.naturalWidth, sh = img.naturalHeight;
+  while (sw / 2 >= tw) { const c = document.createElement('canvas'); c.width = Math.ceil(sw / 2); c.height = Math.ceil(sh / 2); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); src = c; sw = c.width; sh = c.height; }
+  const c = document.createElement('canvas'); c.width = tw; c.height = th; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, tw, th); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, tw, th);
+  const jpg = c.toDataURL('image/jpeg', q), png = c.toDataURL('image/png');
+  return { url: srcBytes < 8000 || png.length <= jpg.length ? png : jpg, w: tw };
+};
+const shrunk = new Map();
+if (images.size) {
+  let browser = null;
+  try {
+    browser = await launchChromium();
+    const todo = [...images.entries()], pages = await Promise.all(Array.from({ length: Math.min(POOL, todo.length) }, () => browser.newPage()));
+    let next = 0;
+    await Promise.all(pages.map(async pg => { while (next < todo.length) { const [rel, e] = todo[next++]; const buf = fs.readFileSync(path.join(runDir, rel));
+      try { shrunk.set(rel, await pg.evaluate(RESIZE, { b64: buf.toString('base64'), maxW: e.maxW, q: JPEG_QUALITY, srcBytes: buf.length })); }
+      catch (err) { problems.push(`The picture ${rel} could not be shrunk (${String(err.message).split('\n')[0]}), so it is embedded at full size.`); } } }));
+  } catch (e) { problems.push(`The pictures could not be shrunk (${String(e.message).split('\n')[0]}), so they are embedded at full size and the file is large.`); }
+  finally { try { await browser?.close(); } catch {} }
+}
+const css = [...images.entries()].map(([rel, e]) => { const s = shrunk.get(rel) || { url: `data:image/png;base64,${fs.readFileSync(path.join(runDir, rel)).toString('base64')}`, w: e.w }; return `${e.v}:url(${s.url});${e.v.replace('--i', '--w')}:${s.w}px`; }).join(';');
+
+// ---- assemble ----
 const title = esc(adapter?.start?.base || test.base || path.basename(runDir));
-const bandCounts = []; for (const i of issues) { const last = bandCounts[bandCounts.length - 1]; if (last && last.band === i.band) last.n++; else bandCounts.push({ band: i.band, n: 1 }); }
-const summary = issues.length ? `${issues.length} issue${issues.length > 1 ? 's' : ''}: ${bandCounts.map(b => `${b.n} ${esc(b.band.toLowerCase())}`).join(', ')}.` : '';
-const peopleTable = (() => { const ps = [...new Set(results.map(r => r.pid))], sz = [...new Set(results.map(r => r.size))].sort((a, b) => order_.indexOf(a) - order_.indexOf(b)); const lab = { finished: 'claimed done', gave_up: 'gave up', budget: 'ran out of steps', false_finish: 'stopped early', error: 'tool error', blocked_by_check: 'human check' };
-  return `<table class="people"><thead><tr><th scope="col">Persona</th>${sz.map(z => `<th scope="col">${esc(presets.presets[z]?.label || z)}</th>`).join('')}</tr></thead><tbody>${ps.map(pid => `<tr><th scope="row">${esc((r => r.length > 70 ? r.slice(0, 70).replace(/\s+\S*$/, '') + '…' : r)(people.find(x => x.id === pid)?.role || pid))}</th>${sz.map(z => { const rs = results.filter(r => r.pid === pid && r.size === z); return `<td data-label="${esc(presets.presets[z]?.label || z)}">${rs.length > 1 ? (() => { const by = {}; for (const r of rs) by[r.outcome] = (by[r.outcome] || 0) + 1; const mixed = Object.keys(by).length > 1; return Object.entries(by).map(([o, n]) => `${n} ${esc(lab[o] || o)}`).join(', ') + ` <span class="dim">(${rs.length} repeats)</span>` + (mixed ? ' <span class="tag">repeats disagreed</span>' : ''); })() : rs.length ? rs.map(r => esc(lab[r.outcome] || r.outcome) + (r.steps ? ` (${r.steps})` : '')).join(', ') : '<span class="dim">no run</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`; })();
-const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic user inspection: ${title}</title>
+const bandCounts = []; for (const i of taskIssues) { const last = bandCounts[bandCounts.length - 1]; if (last && last.band === i.band) last.n++; else bandCounts.push({ band: i.band, n: 1 }); }
+const summary = taskIssues.length ? `${taskIssues.length} issue${taskIssues.length > 1 ? 's' : ''}: ${bandCounts.map(b => `${b.n} ${esc(b.band.toLowerCase())}`).join(', ')}.` : '';
+const nav = [outcomeHtml && ['outcome', 'Where the runs ended'], ['issues', 'Task issues'], toolHtml && ['tool', 'Probably the tool'], checksHtml && ['pagechecks', 'Page checks'], results.length && ['people', 'How the synthetic personas fared'], ['screens', 'Screens by size'], ['appendix', 'Appendix']].filter(Boolean);
+const section = (id, h, lead, body) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">${lead}</p>${body}</section>`;
+const SIZE = '@@FILE_SIZE@@';
+const fileNote = () => { const n = images.size; return `<details><summary>This file (${SIZE})</summary><p>${n} screenshot${n === 1 ? '' : 's'} embedded, each once, redrawn at most ${BIG_W} px wide (${THUMB_W} px for overview thumbnails) as JPEG, or PNG where that is smaller. Only screenshots that a section above uses are included. The original full-size screenshots stay in the run folder.</p></details>`; };
+const body = `<main>
+<header class="top"><p class="eyebrow">Hypotheses for a designer</p><h1>Synthetic user inspection</h1><div class="sub">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
+<div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by synthetic personas (a language model role-playing the personas described) and automatic checks. No real users were involved.</div>
+${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.</div>
+<nav class="jump" aria-label="Sections">${nav.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')}</nav></header>
+${outcomeHtml}
+<section class="part" id="issues"><h2>Task issues, most important first</h2><p class="lead dim">What the synthetic personas' walkthroughs and the wording review flagged about the task. Order: ${['persona did not complete the task', 'repeated across personas, runs or sizes', 'may cause confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.${summary ? ' ' + summary : ''}</p>
+<div class="issues">${taskHtml || '<p>No task issues were flagged by these checks. That does not mean there are none.</p>'}</div></section>
+${toolHtml ? section('tool', 'Probably the tool, not the site', `These come from clicks that timed out or controls the tool could not match, so they say more about the tool than about the site. They are not ranked and are kept apart so they do not pass for task issues. Look at the screenshot before believing one.`, `<div class="issues">${toolHtml}</div>`) : ''}
+${checksHtml ? section('pagechecks', 'Page checks, not about the task', `Automatic checks of how each page lays out at each window size. They do not depend on the task and no synthetic persona is behind them, so they are not ranked with the task issues. Many are common on any large web page. Each entry lists its window sizes once.`, `<div class="issues">${checksHtml}</div>`) : ''}
+${results.length ? section('people', 'How the synthetic personas fared', `Outcome of each simulated walkthrough, by persona and window size, with the number of steps taken in brackets. "Claimed done" means the synthetic persona said it had finished; it does not mean it had${judged ? ' (the end page was judged separately, see the first section)' : ''}. A count of runs, not a rate. Where a persona was repeated at the same size, the repeats come from the same description, so they show how consistent the result is, not how many real users would behave this way.`, peopleTable) : ''}
+${section('screens', 'Screens by size', 'Red boxes mark what the checks flagged, where it is inside the window. Select a screen to enlarge it.', sheet || '<p class="dim">No screens captured.</p>')}
+<section class="part" id="appendix"><h2>Appendix</h2><details open><summary>The synthetic personas</summary>${personaHtml}</details>
+<details><summary>Runs</summary>${runsTable}<p class="dim">${firstRun ? `Model command: ${esc(firstRun.provider)}${firstRun.model ? ', model ' + esc(firstRun.model) : ''}. ` : ''}${cost ? `Cost about $${cost.toFixed(2)} of plan usage. ` : ''}${provider ? `Merging and wording review: ${esc(provider)}.` : ''}</p></details>
+<details><summary>Banners and pop-ups cleared first (${clears.size})</summary>${clearsHtml}</details>
+<details ${problems.length ? 'open' : ''}><summary>Problems with the tool itself (${problems.length})</summary>${problems.length ? '<ul>' + problems.map(p => `<li>${esc(p)}</li>`).join('') + '</ul>' : '<p class="dim">None recorded.</p>'}</details>
+<details><summary>Findings dropped during review (${dropped.length})</summary>${dropped.length ? '<ul>' + dropped.map(d => `<li>${esc(d.id)}: ${esc(d.reason)}</li>`).join('') + '</ul>' : '<p class="dim">None.</p>'}</details>
+${fileNote()}</section>
+</main>`;
+const html0 = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic user inspection: ${title}</title>
 <style>:root{${css}}
 /* Dialpad DT9 tokens (colors, radii, type ramp). Season VF is used when installed; the file loads no fonts. */
 :root{--deep-blue:#10022C;--purple:#7C52FF;--dark-purple:#1D0155;--ulp:#D3BCFF;--light-tan:#F8F7F6;--tan:#F2F0EE;--dark-tan:#CEC8C4;--ultra-dark:#81807F;--white:#fff;--yellow:#FFE89C;--light-yellow:#FFFAE5;--light-red:#FFF2F3;--dark-red:#93173A;--dark-yellow:#533204;--dark-green:#004F2E;--muted:rgba(16,2,44,.72);--font:'Season VF',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
@@ -147,7 +367,7 @@ body{font:500 16px/1.5 var(--font);letter-spacing:.01em;color:var(--deep-blue);m
 main{max-width:1080px;margin:0 auto;padding:40px 24px 96px}
 h1,h2,h3,th{font-weight:600}h1{font-size:32px;line-height:1.2;margin:0 0 8px;text-wrap:balance}
 h2{font-size:20px;line-height:1.2;margin:0 0 8px;text-wrap:balance}h3{font-size:20px;line-height:1.25;margin:0 0 8px;text-wrap:balance;overflow-wrap:anywhere}
-b,strong{font-weight:675}p{margin:0 0 8px}
+b,strong{font-weight:675}p{margin:0 0 8px}code{font:500 14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--tan);border-radius:4px;padding:0 4px}
 .eyebrow,.kicker{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin:0 0 8px}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--purple);outline-offset:2px;border-radius:4px}
@@ -164,56 +384,60 @@ section.part{margin-top:48px}section.part>.lead{margin:0 0 16px;max-width:75ch}
 .issues{display:grid;gap:16px}
 .issue{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:16px;background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:20px 24px}
 .num{width:40px;height:40px;display:grid;place-items:center;font-size:20px;font-weight:600;border-radius:8px;border:2px solid var(--deep-blue)}.r0 .num{background:var(--dark-red);border-color:var(--dark-red);color:var(--white)}.r1 .num{background:var(--deep-blue);color:var(--light-tan)}.r2 .num{background:var(--ulp);border-color:var(--dark-purple)}.r3 .num{background:var(--white);border:2px dashed var(--ultra-dark)}
-.body{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);column-gap:24px;align-content:start}
-.body>*{grid-column:1}.body>.shot-link{grid-column:2;grid-row:1/span 5;align-self:start}
+.issue.tool,.issue.pc{background:var(--light-tan);border-style:dashed;border-color:var(--dark-tan)}.tool .num,.pc .num{background:var(--white);border:2px dashed var(--ultra-dark);font-size:16px}
+.body{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);column-gap:24px;row-gap:12px;align-items:start}
+.body.noev{grid-template-columns:minmax(0,1fr)}.body>.txt{min-width:0}.body>.ev,.body>.ev+.lb{min-width:0}.body>.strip{grid-column:1/-1}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.counts{font-size:12px;margin:0 0 8px}.what{font-size:16px;font-weight:600}
 .tag{display:inline-block;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--dark-tan);border-radius:8px;padding:0 8px;background:var(--tan)}
 .tag.t0{background:var(--light-red);border-color:var(--dark-red);color:var(--dark-red)}.tag.t1{background:var(--yellow);border-color:var(--dark-yellow);color:var(--deep-blue)}.tag.t2{background:var(--ulp);border-color:var(--dark-purple);color:var(--deep-blue)}.tag.t3{background:var(--tan);color:var(--deep-blue)}
 .notes{margin-top:8px}.notes p{max-width:75ch}
 .check{border-left:4px solid var(--purple);padding:4px 0 4px 12px;margin:12px 0 0;max-width:75ch}
 .cant,.banner,.lead,details p,details ul{max-width:75ch}details.alt{background:none;border:0;border-top:1px solid var(--tan);border-radius:0;padding:0;margin:8px 0;max-width:75ch}details.alt summary{font-size:16px;padding:8px 0}details.alt[open]>summary{border-bottom:0;margin-bottom:0}
-.shot{position:relative;aspect-ratio:var(--ar);background-size:100% 100%;background-repeat:no-repeat;border:1px solid var(--dark-tan);border-radius:8px;background-color:var(--white);print-color-adjust:exact;-webkit-print-color-adjust:exact}
-.issue-shot{width:100%}a.open.shot-link{width:min(100%,calc(380px*var(--ar)))}
+/* screenshots: a picture is a div with the screenshot as its background; a crop zooms with background-size/position */
+.shot{position:relative;overflow:hidden;aspect-ratio:var(--ar);background-repeat:no-repeat;border:1px solid var(--dark-tan);border-radius:8px;background-color:var(--white);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 a.open{display:block;width:fit-content;max-width:100%;text-decoration:none;border-radius:8px;cursor:zoom-in}a.open:hover .shot{border-color:var(--deep-blue)}
-.box{position:absolute;border:2px solid var(--dark-red);background:rgba(147,23,58,.12);border-radius:2px;box-shadow:0 0 0 1px var(--white)}
+.ev{margin:0}.ev a.open{width:min(100%,calc(460px*var(--ar)))}.ev figcaption{font-size:12px;margin-top:8px}.ev figcaption .more{display:block;margin-top:4px}
+.open-text{font-size:14px;font-weight:600}.nopt{font-size:14px;font-weight:600;margin:6px 0 0}
+.hl{position:absolute;min-width:8px;min-height:8px;border-radius:3px;background:rgba(124,82,255,.14);box-shadow:0 0 0 2px #fff,0 0 0 5px var(--purple),0 0 0 7px #fff;pointer-events:none}
+.hl.sec{background:none;box-shadow:0 0 0 1px #fff,0 0 0 3px var(--purple),0 0 0 4px #fff}
+.hl.flag{background:rgba(147,23,58,.12);border-radius:2px;box-shadow:0 0 0 1px #fff,0 0 0 3px var(--dark-red),0 0 0 4px #fff}
+.hl-tag{position:absolute;white-space:nowrap;max-width:min(320px,80vw);overflow:hidden;text-overflow:ellipsis;font:700 12px/20px var(--font);letter-spacing:.02em;color:#fff;background:var(--purple);border-radius:6px;padding:0 8px;box-shadow:0 0 0 2px #fff}
+.hl-tag.a{bottom:100%;margin-bottom:9px}.hl-tag.b{top:100%;margin-top:9px}.hl-tag.l{left:-4px}.hl-tag.r{right:-4px}
+.hl-tag.n{width:20px;padding:0;text-align:center;border-radius:50%;max-width:none}
+.legend{list-style:none;margin:6px 0 0;padding:0;font-size:12px}.legend li{display:flex;gap:8px;align-items:center;margin:0 0 4px}.legend .hl-tag{position:static;flex:none;box-shadow:none}
+.strip{border-top:1px solid var(--tan);padding-top:12px}.strip-h{font-size:12px;max-width:75ch}.strip ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.strip li{min-width:0}.strip a.open{width:min(100%,calc(280px*var(--ar)))}.strip li.hit .shot{border-color:var(--purple)}.scap{font-size:12px;margin:6px 0 0;overflow-wrap:anywhere}
 .screen{background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:16px;margin:0 0 16px}.screen h3{font-size:16px}
-.row{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 12px;align-items:flex-start}figure{margin:0;flex:none}figcaption{font-size:12px;margin-top:8px}.thumb{height:176px}
+.row{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 12px;align-items:flex-start}figure{margin:0;flex:none}figcaption{font-size:12px;margin-top:8px}.thumb{height:176px;width:auto}
 .lb{display:none;position:fixed;inset:0;background:rgba(16,2,44,.88);z-index:9;align-items:center;justify-content:center}.lb:target{display:flex}
-.cap{color:var(--white);margin:0;align-self:flex-start;font-weight:600}.lb-bg{position:absolute;inset:0;cursor:zoom-out}.lb-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;max-width:94vw}
+.cap,.cap2,.lb .legend{color:var(--white)}.cap{margin:0;align-self:flex-start;font-weight:600}.cap2{margin:0;font-size:14px;max-width:75ch}.lb-bg{position:absolute;inset:0;cursor:zoom-out}.lb-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;max-width:94vw;max-height:96vh;overflow:auto}
 .close{background:var(--light-tan);color:var(--deep-blue);font-weight:600;font-size:16px;text-decoration:none;border-radius:8px;padding:8px 16px;align-self:flex-end}
-.lb :focus-visible{outline-color:var(--ulp)}.big{width:min(94vw,calc(80vh*var(--ar)),1400px)}
+.lb :focus-visible{outline-color:var(--ulp)}.big{flex:none;width:min(94vw,calc(80vh*var(--ar)),var(--mw,1400px))}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--tan);padding:8px 12px;text-align:left;font-size:16px;vertical-align:top}th{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.outcome{background:var(--white);border:1px solid var(--tan);border-radius:16px;border-collapse:separate;border-spacing:0;overflow:hidden}.outcome tr:last-child>td{border-bottom:0}.outcome td:nth-child(4),.outcome th:nth-child(4){width:260px}.outcome a.open{width:min(100%,calc(200px*var(--ar)))}.outcome td .more{display:block;margin-top:4px}.path{font-size:12px;overflow-wrap:anywhere}.why{font-size:14px}
+.verdict{display:inline-block;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--dark-tan);border-radius:8px;padding:0 8px;background:var(--tan)}.v-yes{background:#E3F4EA;border-color:var(--dark-green);color:var(--dark-green)}.v-partly{background:var(--yellow);border-color:var(--dark-yellow)}.v-no{background:var(--light-red);border-color:var(--dark-red);color:var(--dark-red)}
 .people{background:var(--white);border:1px solid var(--tan);border-radius:16px;border-collapse:separate;border-spacing:0;overflow:hidden}.people tbody th{font-size:16px;font-weight:600;text-transform:none;letter-spacing:.01em}.people tr:last-child>*{border-bottom:0}
 details{background:var(--white);border:1px solid var(--tan);border-radius:12px;padding:0 16px;margin:8px 0}summary{cursor:pointer;font-weight:600;padding:12px 0}details[open]>summary{border-bottom:1px solid var(--tan);margin-bottom:12px}details>:last-child{margin-bottom:12px}
 ul{margin:0 0 8px;padding-left:20px}hr{border:0;border-top:1px solid var(--tan);margin:12px 0}
-@media (max-width:860px){.body{display:block}.body>.shot-link{margin:8px 0}a.open.shot-link{width:min(100%,calc(280px*var(--ar)))}}
-@media (max-width:640px){main{padding:24px 16px 64px}h1{font-size:24px}.issue{grid-template-columns:minmax(0,1fr);gap:8px;padding:16px}.num{display:block;width:auto;height:auto;justify-self:start;padding:0 8px;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em}.num::before{content:'Issue '}
- .people thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.people,.people tbody,.people tr,.people td,.people tbody th{display:block}.people tbody th{border-bottom:0;padding-bottom:0}.people td{border-bottom:0;padding-top:4px;padding-bottom:4px}.people td::before{content:attr(data-label) ': ';font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.people tr{border-bottom:1px solid var(--tan);padding:8px 0}.people tr:last-child{border-bottom:0}}
+@media (max-width:860px){.body{display:block}.body>.ev{margin:12px 0}.body>.strip{margin-top:12px}}
+@media (max-width:640px){main{padding:24px 16px 64px}h1{font-size:24px}.issue{grid-template-columns:minmax(0,1fr);gap:8px;padding:16px}.num{display:block;width:auto;height:auto;justify-self:start;padding:0 8px;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em}.num::before{content:'Issue '}.tool .num::before,.pc .num::before{content:''}
+ .strip ol{display:flex;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:8px}.strip li{flex:none;width:min(240px,72vw);scroll-snap-align:start}
+ .people thead,.outcome thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.people,.people tbody,.people tr,.people td,.people tbody th,.outcome,.outcome tbody,.outcome tr,.outcome td{display:block}.people tbody th{border-bottom:0;padding-bottom:0}.people td,.outcome td{border-bottom:0;padding-top:4px;padding-bottom:4px}.people td::before,.outcome td::before{content:attr(data-label) ': ';font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.people tr,.outcome tr{border-bottom:1px solid var(--tan);padding:8px 0}.people tr:last-child,.outcome tr:last-child{border-bottom:0}.outcome td:nth-child(4){width:auto}.outcome td:nth-child(4) .shot{max-width:320px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@page{margin:14mm}@media print{body{background:#fff}main{max-width:none;padding:0}.top{margin-bottom:16px}section.part{margin-top:24px}.lb,nav.jump,.close{display:none!important}.issue,.screen,figure{break-inside:avoid}.row{flex-wrap:wrap;overflow:visible}a.open{cursor:auto}}
-</style></head><body><main>
-<header class="top"><p class="eyebrow">Hypotheses for a designer</p><h1>Synthetic user inspection</h1><div class="sub">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
-<div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by synthetic personas (a language model role-playing the personas described) and automatic checks. No real users were involved.</div>
-${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.</div>
-<nav class="jump" aria-label="Sections"><a href="#issues">Issues</a>${results.length ? '<a href="#people">How the synthetic personas fared</a>' : ''}<a href="#screens">Screens by size</a><a href="#appendix">Appendix</a></nav></header>
-<section class="part" id="issues"><h2>Issues, most important first</h2><p class="lead dim">Order: ${['persona did not complete the task', 'repeated across personas, runs or sizes', 'may cause confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.${summary ? ' ' + summary : ''}</p>
-<div class="issues">${issueHtml || '<p>No issues were found by these checks. That does not mean there are none.</p>'}</div></section>
-${results.length ? `<section class="part" id="people"><h2>How the synthetic personas fared</h2><p class="lead dim">Outcome of each simulated walkthrough, by persona and window size, with the number of steps taken in brackets. "Claimed done" means the synthetic persona said it had finished; it does not mean it had. A count of runs, not a rate. Where a persona was repeated at the same size, the repeats come from the same description, so they show how consistent the result is, not how many real users would behave this way.</p>${peopleTable}</section>` : ''}
-<section class="part" id="screens"><h2>Screens by size</h2><p class="lead dim">Red boxes mark what the checks flagged. Select a screen to enlarge it.</p>${sheet || '<p class="dim">No screens captured.</p>'}</section>
-<section class="part" id="appendix"><h2>Appendix</h2><details open><summary>The synthetic personas</summary>${personaHtml}</details>
-<details><summary>Runs</summary>${runsTable}<p class="dim">${firstRun ? `Model command: ${esc(firstRun.provider)}${firstRun.model ? ', model ' + esc(firstRun.model) : ''}. ` : ''}${cost ? `Cost about $${cost.toFixed(2)} of plan usage. ` : ''}${provider ? `Merging and wording review: ${esc(provider)}.` : ''}</p></details>
-<details><summary>Banners and pop-ups cleared first (${clears.size})</summary>${clearsHtml}</details>
-<details ${problems.length ? 'open' : ''}><summary>Problems with the tool itself (${problems.length})</summary>${problems.length ? '<ul>' + problems.map(p => `<li>${esc(p)}</li>`).join('') + '</ul>' : '<p class="dim">None recorded.</p>'}</details>
-<details><summary>Findings dropped during review (${dropped.length})</summary>${dropped.length ? '<ul>' + dropped.map(d => `<li>${esc(d.id)}: ${esc(d.reason)}</li>`).join('') + '</ul>' : '<p class="dim">None.</p>'}</details></section>
-</main>
+@page{margin:14mm}@media print{body{background:#fff}main{max-width:none;padding:0}.top{margin-bottom:16px}section.part{margin-top:24px}.lb,nav.jump,.close{display:none!important}.issue,.screen,figure{break-inside:avoid}.row{flex-wrap:wrap;overflow:visible}a.open{cursor:auto}.open-text{display:none}}
+</style></head><body>${body}
 <script>
 // Enlarged screenshots are plain #links (they work without script). This adds: focus into the dialog, Escape to close, focus back to the link that opened it, and all sections open for print.
-(function(){var opener=null;function lb(){var h=location.hash;return h.length>1&&/^#(lb|ib)-/.test(h)?document.getElementById(h.slice(1)):null}
-document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.open');if(a)opener=a});
+(function(){var opener=null;function lb(){var h=location.hash;return h.length>1&&/^#lb-/.test(h)?document.getElementById(h.slice(1)):null}
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.open,a.open-text');if(a)opener=a});
 window.addEventListener('hashchange',function(){var d=lb();if(d){var c=d.querySelector('.close');if(c)c.focus({preventScroll:true})}else if(opener){opener.focus({preventScroll:true});opener=null}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){var d=lb();if(d){var c=d.querySelector('.close');if(c)location.hash=c.getAttribute('href')}}if(e.key==='Tab'){var d2=lb();if(d2){e.preventDefault();var c2=d2.querySelector('.close');if(c2)c2.focus()}}});
 var was=[];window.addEventListener('beforeprint',function(){was=[].slice.call(document.querySelectorAll('details:not([open])'));was.forEach(function(d){d.open=true})});window.addEventListener('afterprint',function(){was.forEach(function(d){d.open=false})});})();
 </script></body></html>`;
+// The size shown in the appendix is the size of this very file (the text is the same length to within a few bytes).
+const fmtSize = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
+const fileSize = Buffer.byteLength(html0.replace(SIZE, '0.0 MB'));
+const html = html0.replace(SIZE, fmtSize(fileSize));
 fs.writeFileSync(path.join(runDir, 'report.html'), html);
-console.log(`report: ${path.join(runDir, 'report.html')} (${issues.length} issues, ${(html.length / 1e6).toFixed(1)} MB${usedModel ? '' : ', no model used'})`);
+console.log(`report: ${path.join(runDir, 'report.html')} (${issues.length} issues, ${fmtSize(Buffer.byteLength(html))}, ${images.size} pictures${usedModel ? '' : ', no model used'})`);
 if (!args.includes('--no-open') && openInBrowser(path.join(runDir, 'report.html'))) console.log('Opened the report in your browser.');
