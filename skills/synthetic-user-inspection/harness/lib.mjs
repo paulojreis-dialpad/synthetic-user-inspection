@@ -59,6 +59,54 @@ export async function settle(pg, { first = false, maxMs = 8000 } = {}) {
   }
 }
 
+// A page that navigates while we read it destroys the evaluation context. Those errors are worth a retry once the page has settled.
+const NAV_ERROR = /Execution context was destroyed|most likely because of a navigation|navigation|navigated|Frame was detached|frame got detached|Cannot find context with specified id/i;
+const CLOSED_ERROR = /Target closed|Target page, context or browser has been closed/i;
+export function isNavError(e, page) {
+  const m = String(e?.message ?? e);
+  if (NAV_ERROR.test(m)) return true;
+  // "Target closed" only counts while the page is still open (a navigation in flight); a closed page is a real failure.
+  return CLOSED_ERROR.test(m) && !(typeof page?.isClosed === 'function' && page.isClosed());
+}
+// Run fn (a snapshot or an evaluate). On a navigation-type error, wait for the page to load and try again, up to `tries` times in all.
+export async function retryNav(page, fn, { tries = 3 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await fn(); }
+    catch (e) {
+      if (attempt >= tries || !isNavError(e, page)) throw e;
+      await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
+      await page.waitForTimeout(200 * attempt).catch(() => {});
+    }
+  }
+}
+
+// The part of a box (CSS px) that is inside a vw x vh window, or null when none of it is.
+export function clampBox(box, vw, vh) {
+  if (!box || ![box.x, box.y, box.w, box.h].every(Number.isFinite)) return null;
+  const x0 = Math.max(0, box.x), y0 = Math.max(0, box.y), x1 = Math.min(vw, box.x + box.w), y1 = Math.min(vh, box.y + box.h);
+  if (x1 <= x0 || y1 <= y0) return null;
+  return { x: Math.round(x0), y: Math.round(y0), w: Math.max(1, Math.round(x1 - x0)), h: Math.max(1, Math.round(y1 - y0)) };
+}
+// A flag keeps its box only when some of it is inside the window (clamped to it). Otherwise the box is dropped and the flag says offscreen: true.
+// At most `cap` boxes per kind are kept on one screen; the rest stay as flags without a box.
+export function fitFlagBoxes(flags, viewport, cap = 12) {
+  const kept = {};
+  return flags.map(f => {
+    if (!f.box) return f;
+    const { box, ...rest } = f; const b = clampBox(box, viewport.w, viewport.h);
+    if (!b) return { ...rest, offscreen: true };
+    kept[f.kind] = (kept[f.kind] || 0) + 1;
+    return kept[f.kind] <= cap ? { ...rest, box: b } : rest;
+  });
+}
+// What steps.json records about the element a step acted on: name, kind, and where it was (CSS px in the main window).
+export function buildTarget(item) {
+  if (!item) return null;
+  const b = item.box, ok = !!b && [b.x, b.y, b.w, b.h].every(Number.isFinite);
+  return { name: String(item.name ?? '').slice(0, 120), tag: item.tag || '', role: item.role || '', type: item.type || '',
+    box: ok ? { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) } : null, frame: item.frame || 0 };
+}
+
 // Run inside the page. Numbers every visible interactive element and reports layout facts.
 export function pageSnapshot(opts = {}) {
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -124,17 +172,28 @@ export function pageSnapshot(opts = {}) {
       clipped: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible',
     };
   });
-  const clippedText = [...document.querySelectorAll('body *')].filter(el => {
+  const clippedEls = [...document.querySelectorAll('body *')].filter(el => {
     if (!el.childNodes.length || !visible(el)) return false;
     const hasText = [...el.childNodes].some(c => c.nodeType === 3 && c.textContent.trim());
     if (!hasText) return false;
     const cs = getComputedStyle(el);
     return el.scrollWidth > el.clientWidth + 1 && (cs.overflow !== 'visible' || cs.textOverflow === 'ellipsis') && !el.title;
-  }).map(el => (el.innerText || '').trim().slice(0, 60));
+  });
+  const clippedText = clippedEls.map(el => (el.innerText || '').trim().slice(0, 60));
+  // Same order as clippedText: where each cut-off element is in the main window.
+  const clippedBoxes = clippedEls.map(el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }; });
   const overlays = [...document.querySelectorAll('[role=dialog],.modal,[aria-modal=true]')].filter(visible)
     .map(el => { const r = el.getBoundingClientRect(); return { text: (el.innerText || '').trim().slice(0, 40), top: Math.round(r.top), bottom: Math.round(r.bottom), taller: r.height > vh }; });
   // Text that is inside the window right now: what the screenshot shows.
   const parts = []; let lastParent = null;
+  // Visible text lines (CSS px, main window), one entry per text node and line, clamped to the window. Capped at 600.
+  const textRects = [];
+  const addLine = (t, left, top, right, bottom) => {
+    t = t.replace(/\s+/g, ' ').trim(); if (!t || textRects.length >= 600) return;
+    const x0 = Math.max(0, left + ox), y0 = Math.max(0, top + oy), x1 = Math.min(MVW, right + ox), y1 = Math.min(MVH, bottom + oy);
+    if (x1 <= x0 || y1 <= y0) return;
+    textRects.push({ t: t.slice(0, 120), x: Math.round(x0), y: Math.round(y0), w: Math.max(1, Math.round(x1 - x0)), h: Math.max(1, Math.round(y1 - y0)) });
+  };
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
     const t = node.textContent.trim(); if (!t) continue;
@@ -144,6 +203,19 @@ export function pageSnapshot(opts = {}) {
     const cs = getComputedStyle(pe); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
     { const cx = Math.min(vw - 1, Math.max(0, rr.left + Math.min(rr.width / 2, 40))), cy = Math.min(vh - 1, Math.max(0, rr.top + rr.height / 2)); const top = document.elementFromPoint(cx, cy); if (top && !(pe.contains(top) || top.contains(pe))) continue; }   // behind a dialog or scrim: not readable
     parts.push((lastParent && lastParent !== pe ? '\n' : ' ') + t); lastParent = pe;
+    if (textRects.length >= 600) continue;
+    if ([...rg.getClientRects()].filter(q => q.width > 0 && q.height > 0).length <= 1) addLine(t, rr.left, rr.top, rr.right, rr.bottom);
+    else {   // wrapped over several lines: measure word by word and join the words that share a line
+      const raw = node.textContent, re = /\S+/g; let m, cur = null;
+      while ((m = re.exec(raw))) {
+        const w = document.createRange(); w.setStart(node, m.index); w.setEnd(node, m.index + m[0].length);
+        const q = w.getBoundingClientRect(); if (!q.width || !q.height) continue;
+        if (q.top > vh) break;
+        if (cur && Math.abs(q.top - cur.top) < Math.max(4, cur.h / 2)) { cur.t += ' ' + m[0]; cur.left = Math.min(cur.left, q.left); cur.right = Math.max(cur.right, q.right); cur.bottom = Math.max(cur.bottom, q.bottom); cur.top = Math.min(cur.top, q.top); cur.h = cur.bottom - cur.top; }
+        else { if (cur) addLine(cur.t, cur.left, cur.top, cur.right, cur.bottom); cur = { t: m[0], left: q.left, top: q.top, right: q.right, bottom: q.bottom, h: q.height }; }
+      }
+      if (cur) addLine(cur.t, cur.left, cur.top, cur.right, cur.bottom);
+    }
   }
   return {
     splash: (() => {   // an opaque full-window layer with nothing to use in it (a loading splash) over the page
@@ -162,7 +234,7 @@ export function pageSnapshot(opts = {}) {
     hScroll: document.documentElement.scrollWidth > vw + 1,
     innerScrollers: [...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && visible(e)).length,
     scrollAreas: [...document.querySelectorAll('body *')].filter(e => e.scrollHeight > e.clientHeight + 24 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) && visible(e) && e.clientHeight > 80).map(e => { const r = e.getBoundingClientRect(); return { label: (e.getAttribute('aria-label') || e.getAttribute('role') || (e.innerText || '').trim().split('\n')[0] || e.tagName).slice(0, 40), moreBelow: Math.round(e.scrollHeight - e.clientHeight - e.scrollTop), moreAbove: Math.round(e.scrollTop), x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(a => a.moreBelow > 24 || a.moreAbove > 24).slice(0, 5),
-    items, clippedText, overlays,
+    items, clippedText, clippedBoxes, overlays, textRects, dpr: window.devicePixelRatio,
     text: document.body.innerText.replace(/\n{3,}/g, '\n\n').slice(0, 6000),
     viewText: parts.join('').replace(/[ \t]+\n/g, '\n').trim().slice(0, 3000),
   };
@@ -180,7 +252,11 @@ export function layoutFlags(snap, size) {
     if (!it.hasName) add('control-without-name', `${it.tag} "${it.name}" at (${it.box.x},${it.box.y}) has no text name (icon only or empty)`, it.box);
     if (size.touch && (it.target.w < 24 || it.target.h < 24)) add('small-touch-target', `"${it.name}" is ${it.target.w}x${it.target.h}px`, it.box);
   }
-  for (const t of new Set(snap.clippedText)) add('clipped-text', `"${t}" is cut off with no tooltip`);
+  {   // one flag per distinct text; its box is the first copy of that text inside the window (else the first copy, which the sweep marks offscreen)
+    const rank = b => b ? (clampBox(b, snap.viewport.w, snap.viewport.h) ? 2 : 1) : 0, at = new Map();
+    (snap.clippedText || []).forEach((t, i) => { const b = snap.clippedBoxes?.[i] || null; if (!at.has(t) || rank(b) > rank(at.get(t))) at.set(t, b); });
+    for (const [t, b] of at) add('clipped-text', `"${t}" is cut off with no tooltip`, b);
+  }
   for (const o of snap.overlays) if (o.taller) add('dialog-taller-than-window', `dialog "${o.text}" is taller than the ${snap.viewport.h}px window`);
   return flags;
 }
@@ -188,18 +264,20 @@ export function layoutFlags(snap, size) {
 // The page and every visible iframe (cookie and consent managers, embedded forms) as one list of controls.
 // Control ids continue across frames; each item says which frame it is in (0 = the page itself).
 export async function snapshotAll(page) {
-  const main = await page.evaluate(pageSnapshot, {});
+  // A page that navigates while it is being read (a redirect, a late reload) is read again once it has settled.
+  const main = await retryNav(page, () => page.evaluate(pageSnapshot, {}));
   main.frames = [page.mainFrame()];
   for (const fr of page.frames()) {
     if (fr === page.mainFrame()) continue;
     let box; try { box = await (await fr.frameElement()).boundingBox(); } catch { continue; }
     if (!box || box.width < 30 || box.height < 30 || box.x > main.viewport.w || box.y > main.viewport.h || box.x + box.width < 0 || box.y + box.height < 0) continue;
-    let sub; try { sub = await fr.evaluate(pageSnapshot, { start: main.items.length, ox: box.x, oy: box.y, vw: main.viewport.w, vh: main.viewport.h }); } catch { continue; }
+    let sub; try { sub = await retryNav(page, () => fr.evaluate(pageSnapshot, { start: main.items.length, ox: box.x, oy: box.y, vw: main.viewport.w, vh: main.viewport.h })); } catch { continue; }
     if (!sub.items.length && !sub.viewText) continue;
     main.frames.push(fr); const idx = main.frames.length - 1;
     for (const i of sub.items) i.frame = idx;
     main.items = main.items.concat(sub.items);
     main.viewText = (main.viewText + '\n' + sub.viewText).trim(); main.text = (main.text + '\n' + sub.text).slice(0, 6000);
+    main.textRects = main.textRects.concat(sub.textRects || []).slice(0, 600);
   }
   for (const i of main.items) i.frame = i.frame || 0;
   return main;
@@ -231,7 +309,7 @@ export async function waitUntilLoaded(page, snapshot, maxMs = Number(process.env
 // Scroll the way a person would: with the pointer over the open dialog if there is one (otherwise the middle of the window),
 // then report what actually moved, so "nothing more to see" can be told apart from "scrolled the wrong thing".
 export async function scrollLikeAPerson(page, dx, dy) {
-  const at = await page.evaluate(() => {
+  const at = await retryNav(page, () => page.evaluate(() => {
     const vw = innerWidth, vh = innerHeight;
     const vis = e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 80 && r.height > 80 && cs.visibility !== 'hidden' && cs.display !== 'none' && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw; };
     const dlgs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],[class*=modal i],[class*=dialog i],[class*=drawer i],[class*=popover i]')].filter(vis)
@@ -242,12 +320,12 @@ export async function scrollLikeAPerson(page, dx, dy) {
     const r = d ? d.getBoundingClientRect() : null;
     const x = r ? Math.min(vw - 5, Math.max(5, r.left + r.width / 2)) : vw / 2, y = r ? Math.min(vh - 5, Math.max(5, r.top + r.height / 2)) : vh / 2;
     return { x, y, inDialog: !!d };
-  });
-  const measure = () => page.evaluate(([x, y]) => {
+  }));
+  const measure = () => retryNav(page, () => page.evaluate(([x, y]) => {
     const out = []; let e = document.elementFromPoint(x, y);
     while (e && e !== document.documentElement && e !== document.body) { out.push(Math.round(e.scrollTop) + ',' + Math.round(e.scrollLeft)); e = e.parentElement; }
     return out.join(';') + '|' + Math.round(scrollY) + ',' + Math.round(scrollX);
-  }, [at.x, at.y]);
+  }, [at.x, at.y]));
   const before = await measure();
   await page.mouse.move(at.x, at.y); await page.mouse.wheel(dx, dy); await page.waitForTimeout(350);
   const after = await measure();
