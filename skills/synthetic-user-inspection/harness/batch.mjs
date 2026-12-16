@@ -35,7 +35,13 @@ let next = 0, done = 0, resetFails = 0;
   console.log(`${jobs.length} walkthrough${jobs.length === 1 ? '' : 's'}, ${par} at a time, ${est.text}.`);
   if (adapterCfg.browser?.headless === false) console.log('NOTICE: a browser window will open and may open and close during this run. It can take focus and get in the way of other work.'); } const results = [];
 const live = new Map();   // runs in progress, for the heartbeat
-const beat = setInterval(() => { if (!live.size) return; const parts = [...live.keys()].map(id => { let n = 0; try { n = fs.readdirSync(path.join(out, 'runs', id, 'steps')).filter(f => /^\d+\.png$/.test(f)).length; } catch {} return `${id.replace('__', ' ').replace('__', ' ')} (step ${n})`; }); console.log(`... working: ${parts.join(', ')}`); }, 30000);
+const t0 = Date.now();
+const progressLine = () => { const left = jobs.length - done, par = Math.max(1, Math.min(conc, jobs.length)); let eta = ''; if (done > 0 && left > 0) { const per = (Date.now() - t0) / done; eta = ` · about ${Math.max(1, Math.round(per * left / 60000))} min left`; } else if (left > 0) { const { estimate } = estimateMod; eta = ` · ${estimate(jobs.length, par).text} in total`; }
+  const running = [...live.keys()].map(id => { let n = 0; try { n = fs.readdirSync(path.join(out, 'runs', id, 'steps')).filter(f => /^\d+\.png$/.test(f)).length; } catch {} const [pid, size] = id.split('__'); return `${pids.indexOf(pid) + 1}/${pids.length} ${size} step ${n}`; });
+  return `${done} of ${jobs.length} walkthroughs done${running.length ? ' · running: persona/size ' + running.join(', ') : ''}${eta}`; };
+const writeProgress = () => { try { fs.writeFileSync(path.join(out, 'progress.txt'), progressLine() + '\n'); } catch {} };
+const estimateMod = await import('./wizard-lib.mjs');
+const beat = setInterval(() => { writeProgress(); if (live.size) console.log('... ' + progressLine()); }, 30000);
 const pids = people.map(x => x.pid), szs = sizes;
 const label = j => `persona ${pids.indexOf(j.pid) + 1} of ${pids.length} (${j.pid}) · size ${szs.indexOf(j.size) + 1} of ${szs.length} (${j.size})` + ((t.runs ?? 5) > 1 ? ` · run ${j.r} of ${t.runs ?? 5}` : '');
 async function worker(wn) {
@@ -43,7 +49,7 @@ async function worker(wn) {
   while (next < jobs.length) { const j = jobs[next++]; const d = path.join(out, 'runs', `${j.pid}__${j.size}__r${j.r}`);
     const a = [path.join(here, 'walk.mjs'), '--persona', j.pf, '--task', rel(t.task), '--adapter', rel(t.adapter), '--size', j.size, '--out', d]; if (wprofile) a.push('--profile', wprofile);
     if (t.provider) a.push('--provider', t.provider); if (t.model) a.push('--model', t.model); if (t.exec_model) a.push('--exec-model', t.exec_model); if (t.base) a.push('--base', t.base);
-    const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`);
+    const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`); writeProgress();
     if (adapterCfg.reset) { const rr = await new Promise(res => { const p = spawn('sh', ['-c', adapterCfg.reset], { env: { ...process.env, SUI_PROFILE: profileSrc || '', SUI_BASE: t.base || adapterCfg.start?.base || '' }, stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o })); });
       console.log(`[reset] ${rr.c === 0 ? 'ok' : 'FAILED'}: ${rr.o.trim().split('\n').pop().slice(0, 160)}`); if (rr.c !== 0 && ++resetFails >= 2) { console.log('STOPPED: the reset command failed twice in a row, so the app or the reset is broken and no walkthrough was run. Check that the app loads (is its local server running?), then run again. Last output: ' + rr.o.trim().split('\n').slice(-3).join(' ').slice(0, 300)); process.exit(3); }
       if (rr.c === 0) resetFails = 0; if (rr.c !== 0) { results.push({ ...j, outcome: 'error', error: 'the reset command failed: ' + rr.o.slice(-200) }); done++; live.delete(id); continue; } }
@@ -51,7 +57,7 @@ async function worker(wn) {
     results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
 }
 await Promise.all(Array.from({ length: Math.min(conc, jobs.length) }, (_, i) => worker(i)));
-clearInterval(beat); if (profileSrc) for (let n = 0; n < conc; n++) fs.rmSync(cloneDir(n), { recursive: true, force: true });
+clearInterval(beat); done = jobs.length; writeProgress(); if (profileSrc) for (let n = 0; n < conc; n++) fs.rmSync(cloneDir(n), { recursive: true, force: true });
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
 // Sweep over every screen any run visited, plus adapter-listed extras.
 const urls = new Map();

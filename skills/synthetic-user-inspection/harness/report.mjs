@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { findCommand } from './env.mjs';
+import { findCommand, openInBrowser } from './env.mjs';
 import { pickProvider, modelFor, ask } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
@@ -216,3 +216,4 @@ var was=[];window.addEventListener('beforeprint',function(){was=[].slice.call(do
 </script></body></html>`;
 fs.writeFileSync(path.join(runDir, 'report.html'), html);
 console.log(`report: ${path.join(runDir, 'report.html')} (${issues.length} issues, ${(html.length / 1e6).toFixed(1)} MB${usedModel ? '' : ', no model used'})`);
+if (!args.includes('--no-open') && openInBrowser(path.join(runDir, 'report.html'))) console.log('Opened the report in your browser.');

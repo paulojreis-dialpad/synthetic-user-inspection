@@ -2,6 +2,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+process.env.SUI_NO_OPEN = '1';
 const here = path.dirname(fileURLToPath(import.meta.url)), fixture = path.join(here, '../fixtures/flights');
 const run = (file, args) => new Promise(res => { const p = spawn(process.execPath, [path.join(here, file), ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('close', c => res({ c, o, p })); });
 const srv = spawn(process.execPath, [path.join(here, 'serve.mjs'), fixture, '0'], { stdio: ['ignore', 'pipe', 'inherit'] });

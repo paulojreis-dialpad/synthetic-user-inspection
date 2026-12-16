@@ -75,3 +75,11 @@ export function diskFreeGB(dir = HOME) {
 // Folder holding the npm packages: next to the harness (development) or in the run-data folder (installed skill).
 export const HARNESS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export function depsModules() { const local = path.join(HARNESS_DIR, 'node_modules'); return fs.existsSync(path.join(local, 'playwright')) ? local : path.join(SUI_HOME, 'deps', 'node_modules'); }
+
+// Opens a file in the default browser. Off with SUI_NO_OPEN=1, CI, or --no-open; skipped where there is no display.
+export function openInBrowser(file) {
+  if (process.env.SUI_NO_OPEN || process.env.CI) return false;
+  const cmd = process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', file]] : (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) ? ['xdg-open', [file]] : null;
+  if (!cmd) return false;
+  try { const p = spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }); p.on('error', () => {}); p.unref(); return true; } catch { return false; }
+}
