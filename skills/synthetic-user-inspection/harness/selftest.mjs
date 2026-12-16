@@ -81,6 +81,12 @@ try {
     check('check --fill-defaults fills sizes, repeats and checks', (cj.filled_defaults || []).includes('environment.sizes') && (cj.filled_defaults || []).includes('review.runs'));
     check('after filling, only real gaps are listed as missing', !(cj.missing || []).some(m => ['sizes', 'runs', 'checks', 'zoom'].includes(m.field)));
   }
+  {  // plug-in tests: every harness/tests/*.mjs
+    const td = path.join(here, 'tests');
+    for (const f of fs.existsSync(td) ? fs.readdirSync(td).filter(f => f.endsWith('.mjs')).sort() : []) {
+      try { await (await import(path.join(td, f))).default({ check, run, here, fixture, base, tmp, fs, path }); } catch (e) { console.log(`FAIL  tests/${f} threw: ${String(e.message).split('\n')[0]}`); failed++; }
+    }
+  }
   const rep = await run('report.mjs', [tmp, '--no-model']);
   check('report.html is built without a model', rep.c === 0 && fs.existsSync(path.join(tmp, 'report.html')));
 } catch (e) { console.error(e.message); failed++; }
