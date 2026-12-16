@@ -2,11 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate } from './wizard-lib.mjs';
+import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate, pickWalkSizes } from './wizard-lib.mjs';
 import { SUI_HOME } from './env.mjs';
 
 const argv = process.argv.slice(2), file = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out');
-if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR]'); process.exit(2); }
+if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR] [--all-sizes-walk]'); process.exit(2); }
 const oi = process.argv.indexOf('--out');
 const raw = readAnswers(file), a = resolve(raw);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-+$/, '') || 'test';
@@ -39,7 +39,9 @@ write('adapter.yaml', { adapter: { id: slug(u.hostname), start: { base: u.origin
   safety: { allowedHosts: ['*', u.hostname], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
 fs.writeFileSync(path.join(dir, 'screens.json'), JSON.stringify([{ id: 'start', url: u.pathname + u.search }], null, 1));
 const sizes = a.environment.sizes;
-write('test.yaml', { test: { adapter: 'adapter.yaml', task: 'task.yaml', personas: ['persona.yaml'], runs: checks.includes('walkthrough') ? Number(a.review.runs) : 0, sizes,
+// More than 3 sizes: the walkthroughs run at 3 of them, the quick size check at all of them (--all-sizes-walk walks every size).
+const walkSizes = process.argv.includes('--all-sizes-walk') ? sizes : pickWalkSizes(sizes), capped = walkSizes.length < new Set(sizes).size;
+write('test.yaml', { test: { adapter: 'adapter.yaml', task: 'task.yaml', personas: ['persona.yaml'], runs: checks.includes('walkthrough') ? Number(a.review.runs) : 0, sizes: walkSizes,
   sweep_sizes: sizes, zoom: [zoom], extra_screens: 'screens.json', max_sweep_screens: 3, checks, base: u.origin } });
 fs.writeFileSync(path.join(dir, 'answers.yaml'), YAML.stringify(raw));
 
@@ -50,8 +52,8 @@ if (String(a.review.save_persona) === 'yes') {
   fs.writeFileSync(path.join(PERSONA_DIR, id + '.yaml'), YAML.stringify({ who: { role: a.who.role, frequency: a.who.frequency, experience: a.who.experience, reading: a.who.reading, patience: a.who.patience, avoids: a.who.avoids }, known: a.knows.known || [] }));
   saved = id;
 }
-const nRuns = checks.includes('walkthrough') ? Number(a.review.runs) * sizes.length : 0;
+const nRuns = checks.includes('walkthrough') ? Number(a.review.runs) * walkSizes.length : 0;
 const needsLogin = !!(scan.signInNeeded || scan.humanCheck), parallel = nRuns ? Math.min(3, nRuns) : 1, est = estimate(nRuns, parallel);
-console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, runs: nRuns, minutes: est.text, parallel, sizes, saved_person: saved,
+console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, runs: nRuns, minutes: est.text, parallel, sizes, walkthrough_sizes: walkSizes, size_check_sizes: sizes, scope_capped: capped, saved_person: saved,
   needs_login: needsLogin, visible_window: needsLogin ? (scan.humanCheck ? 'a browser window opens for you once to pass the site\'s human check, and again during a run if the site asks again' : 'a browser window opens for you once to sign in') : false,
-  run_with: `sw batch --test ${path.join(dir, 'test.yaml')} --out <run folder>`, note: nRuns ? `${nRuns} walkthrough runs (${a.review.runs} per size), then the size check` : 'size check only' }, null, 2));
+  run_with: `sw batch --test ${path.join(dir, 'test.yaml')} --out <run folder>`, note: (nRuns ? `${nRuns} walkthrough runs (${a.review.runs} per size), then the size check` : 'size check only') + (capped ? `. You chose ${sizes.length} sizes: the walkthroughs run at ${walkSizes.length} of them (${walkSizes.join(', ')}) and the quick size check covers all ${sizes.length} (add --all-sizes-walk to build to walk every size)` : '') }, null, 2));
