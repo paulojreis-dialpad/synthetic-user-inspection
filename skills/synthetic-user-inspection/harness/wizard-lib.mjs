@@ -21,6 +21,7 @@ export function resolve(a) {
   for (const step of wizard.steps) for (const f of step.fields) {
     if (f.default !== undefined && (r[step.id] ?? {})[f.id] === undefined) { r[step.id] = r[step.id] || {}; r[step.id][f.id] = f.default; }
   }
+  for (const step of wizard.steps) r[step.id] = r[step.id] || {};   // a section nobody answered (the fast path) is empty, not missing
   return r;
 }
 export const patienceToDeadEnds = s => Number((String(s).match(/(\d+)/) || [, 3])[1]);
