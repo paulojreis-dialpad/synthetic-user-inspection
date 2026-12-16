@@ -4,6 +4,8 @@
 
 The report opens in the browser when it is built (off with SUI_NO_OPEN=1 or --no-open). `sw batch` keeps a one-line progress file with time left and `sw progress <run folder>` prints it; the skill tells the agent to relay it every minute.
 
+Outcome: `sw outcome <run folder>` groups the runs by the page they ended on and has a model judge each page against the goal (met yes, partly or no, labelled a judgement; a success check decides when the task has one); `batch` runs it while the size check runs. With more than 3 sizes, walkthroughs run at 3 of them and the size check at all (`build --all-sizes-walk` walks every size).
+
 Fast path for a first message with a site and a goal, estimate and smaller default scope, browser-window notice, shorter messages, repeats default 3.
 
 ## 0.2.0

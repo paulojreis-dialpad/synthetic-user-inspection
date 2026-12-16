@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 // Runs a whole test: personas x runs x sizes in parallel, then the size sweep over the screens the runs visited.
-// node batch.mjs --test test.yaml --out DIR [--concurrency 3]
+// node batch.mjs --test test.yaml --out DIR [--concurrency 3] [--no-judge] [--no-report]
+// After the walkthroughs it works out where the runs ended and has a model judge each distinct end page (outcome.json), while the size check runs.
 // test.yaml: { test: { adapter, task, personas: [files], runs: 5, sizes: [names], sweep_sizes: [names], zoom: [1], model, exec_model, base } }
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import YAML from 'yaml';
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 ? process.argv[i + 1] : d; };
@@ -59,6 +60,14 @@ async function worker(wn) {
 await Promise.all(Array.from({ length: Math.min(conc, jobs.length) }, (_, i) => worker(i)));
 clearInterval(beat); done = jobs.length; writeProgress(); if (profileSrc) for (let n = 0; n < conc; n++) fs.rmSync(cloneDir(n), { recursive: true, force: true });
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
+// Keep what was asked next to what happened (the outcome judge reads the task from here).
+fs.mkdirSync(path.join(out, 'inputs'), { recursive: true });
+for (const f of [testFile, rel(t.adapter), rel(t.task), path.join(dir, 'answers.yaml')]) { try { fs.copyFileSync(f, path.join(out, 'inputs', path.basename(f))); } catch {} }
+for (const { pf, pid } of people) { try { fs.copyFileSync(pf, path.join(out, 'inputs', `persona-${pid}.yaml`)); } catch {} }
+// Where the runs ended and whether that page meets the goal: one model call per distinct end page. It runs while the size check runs.
+const outcomeP = results.length
+  ? import('./outcome.mjs').then(m => m.buildOutcome(out, { provider: t.provider, model: t.model, noJudge: process.argv.includes('--no-judge') }).then(o => ({ o, line: m.outcomeLine(o) }))).catch(e => ({ line: `Outcome: not worked out (${e.message})` }))
+  : Promise.resolve(null);
 // Sweep over every screen any run visited, plus adapter-listed extras.
 const urls = new Map();
 for (const r of results) { try { for (const s of JSON.parse(fs.readFileSync(path.join(out, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), 'utf8'))) if (s.url) urls.set(s.url, s.url); } catch {} }
@@ -66,12 +75,10 @@ const extra = t.extra_screens ? JSON.parse(fs.readFileSync(rel(t.extra_screens),
 const screens = [...[...urls.keys()].slice(0, t.max_sweep_screens ?? 99).map((u, i) => ({ id: `visited-${i + 1}`, url: u })), ...extra];
 const sf = path.join(out, 'screens.json'); fs.writeFileSync(sf, JSON.stringify(screens, null, 1));
 const doSweep = !t.checks || t.checks.includes('sizes');
-const sw = !doSweep ? { o: 'size check skipped' } : await sh([path.join(here, 'sweep.mjs'), '--screens', sf, '--out', path.join(out, 'sweep'), '--sizes', (t.sweep_sizes ?? sizes).join(','), '--zoom', (t.zoom ?? [1]).join(','), '--base', t.base ?? adapterCfg.start?.base ?? '', '--adapter', rel(t.adapter)]);
+const sweepP = !doSweep ? Promise.resolve({ o: 'size check skipped' }) : sh([path.join(here, 'sweep.mjs'), '--screens', sf, '--out', path.join(out, 'sweep'), '--sizes', (t.sweep_sizes ?? sizes).join(','), '--zoom', (t.zoom ?? [1]).join(','), '--base', t.base ?? adapterCfg.start?.base ?? '', '--adapter', rel(t.adapter)]);
+const [sw, oc] = await Promise.all([sweepP, outcomeP]);
 console.log(sw.o.trim().split('\n').pop());
-// Keep what was asked next to what happened, then build the report.
-fs.mkdirSync(path.join(out, 'inputs'), { recursive: true });
-for (const f of [testFile, rel(t.adapter), rel(t.task), path.join(dir, 'answers.yaml')]) { try { fs.copyFileSync(f, path.join(out, 'inputs', path.basename(f))); } catch {} }
-for (const { pf, pid } of people) { try { fs.copyFileSync(pf, path.join(out, 'inputs', `persona-${pid}.yaml`)); } catch {} }
-const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);
+if (oc) console.log(oc.line);
+const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0) + (oc?.o?.cost_usd || 0);
 if (!process.argv.includes('--no-report')) { const rp = await sh([path.join(here, 'report.mjs'), out]); console.log(rp.o.trim().split('\n').slice(-3).join('\n')); }
 console.log(`done: ${results.length} runs, $${cost.toFixed(2)} model cost (plan quota), out: ${out}`);

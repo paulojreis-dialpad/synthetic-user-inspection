@@ -19,7 +19,7 @@ In Codex, anything that opens a browser (`doctor`, `scan`, `sizes`, `copy`, `log
 
 Use this when the first message already gives a site and a goal. Do not start at step 1.
 
-1. Take the link and the goal. Rewrite the goal in the persona's own words (the goal, not button labels).
+1. Take the link and the goal. Rewrite the goal in the persona's own words (the goal, not button labels). If the goal names an expected page or phrase, propose a success check in one line ("Treat the run as met if the page contains <phrase>") and record it as `flow.done_when` and `flow.done_value`. Without one, the report has a model judge the end page and labels that a judgement.
 2. Run `bin/sw scan <url> --into answers.yaml`. If it reports a human check or sign-in, see "Browser windows" before anything opens.
 3. Pick a persona: offer a saved one from `bin/sw personas` if one fits, otherwise draft one from the goal and say it is a draft.
 4. Run `bin/sw check --fill-defaults answers.yaml`. It fills every unanswered field that has a default and lists what is still missing.
@@ -30,7 +30,9 @@ Use the full wizard below when the person says "walk me through it" or gives no 
 
 ## Estimate and scope
 
-`bin/sw build` prints `runs` and `minutes` (a range). State both before asking for the go-ahead. If the estimate is over 20 minutes, propose a smaller default first (for example "1 persona x 2 sizes x 3 repeats = 6 runs, about 10 minutes"), say what the bigger plan would cost, and let the person choose. Repeats default to 3; 5 or more is for checking consistency or confirming a fix.
+`bin/sw build` prints `runs` and `minutes` (a range). State both before asking for the go-ahead. If the estimate is over 20 minutes, or the plan is over about 20 walkthroughs (personas x sizes x repeats), propose a smaller plan first (for example "1 persona x 2 sizes x 3 repeats = 6 runs, about 10 minutes"), say what the bigger plan would cost, and let the person choose. Repeats default to 3; 5 or more is for checking consistency or confirming a fix.
+
+With more than 3 sizes, the walkthroughs run at 3 of them (the smallest, the middle one, the largest) and the quick size check covers all of them; sizes barely change a content task. `build` prints `walkthrough_sizes` and `size_check_sizes`: tell the person which, and that `--all-sizes-walk` on `build` walks every size.
 
 ## Browser windows
 
@@ -41,7 +43,7 @@ Before running any command that can open a visible browser (`bin/sw login`; `bin
 - Full wizard: one step or question per message.
 - Do not restate what the person just said. Do not list what you are about to do; do it.
 - Progress as "persona 2 of 4, size 1 of 2".
-- Final summary, at most 5 lines: report path, top 3 issues one line each with the question to check with real users, and the main limit.
+- Final summary, at most 6 lines: report path, where the runs ended (one line), top 3 issues one line each with the question to check with real users, and the main limit.
 - No apologies or filler. Put long output in the report, not the chat.
 
 ## The wizard
@@ -61,7 +63,7 @@ The questions live in `wizard.yaml`. Read it and follow it.
 ## Running
 
 1. `bin/sw build answers.yaml` writes the test files and prints the test folder, `runs` and `minutes`.
-2. `bin/sw batch --test <test folder>/test.yaml` (for several personas, build one test folder per persona with the same link, task and sizes, and pass every one: `bin/sw batch --test A/test.yaml --test B/test.yaml`; it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the author's own `claude` or `codex` (`--provider` in test.yaml); no API key.
+2. `bin/sw batch --test <test folder>/test.yaml` (for several personas, build one test folder per persona with the same link, task and sizes, and pass every one: `bin/sw batch --test A/test.yaml --test B/test.yaml`; it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check; while that runs, a model judges each distinct page the runs ended on against the goal (one call per page; `--no-judge` skips it). The model commands used are the author's own `claude` or `codex` (`--provider` in test.yaml); no API key.
 3. Pass `--out <test folder>/runs/<name>` so you know the run folder, and run the batch in the background. Do not wait silently: about every minute, run `bin/sw progress <run folder>` (it prints one line: walkthroughs done, what is running, time left) and tell the person running the skill that line in one short sentence, without being asked. Also read the batch's own output for `HUMAN CHECK` lines. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK` (give the notice above first when you can foresee it). When you see it, tell the person running the skill to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask them to type a command.
 
 ## Reporting
@@ -73,7 +75,7 @@ Progress is printed as counts and time left ("3 of 8 walkthroughs done, running 
 
 `bin/sw batch` builds `<run folder>/report.html` at the end and opens it in the browser by itself (it does not open when `SUI_NO_OPEN=1` is set, in CI, or with `--no-open` on `sw report`); say it opened only if the command output says "Opened the report in your browser"; otherwise give the path and do not claim it opened. Do not open it a second time.
 
-The report is a single file you can send or open: what this can't tell you, issues in priority order (hypotheses, not findings), how the synthetic personas fared, screens by size, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes) and opens it again. Summarise the top three issues in your own words, as hypotheses from a synthetic persona, with the check-with-real-users question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
+The report is a single file you can send or open: what this can't tell you, the Outcome section ("Where the runs ended": which pages the runs ended on and whether each appears to meet the goal, by the success check when there is one, otherwise by a model's judgement), issues in priority order (hypotheses, not findings), how the synthetic personas fared, screens by size, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes) and opens it again. When you hand it over, say where the runs ended first (for example "63 of 70 runs ended on one article, which appears to meet the goal; 6 ended on the search results page"), and that without a success check the "met" labels are a model's judgement. Then summarise the top three issues in your own words, as hypotheses from a synthetic persona, with the check-with-real-users question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
 
 ## Short paths (no wizard)
 
