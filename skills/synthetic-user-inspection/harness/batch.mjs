@@ -16,7 +16,7 @@ const sizes = t.sizes ?? ['small-laptop'];
 const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;
 const profileSrc = adapterCfg.browser?.profile ? adapterCfg.browser.profile.replace(/^~/, process.env.HOME) : null;
 // A saved browser profile can only be open once at a time, so each parallel worker gets its own copy of it (signed-in session included).
-if (profileSrc && !process.argv.includes('--concurrency')) conc = 1;
+if (profileSrc && !process.argv.includes('--concurrency')) conc = adapterCfg.browser?.headless === true ? 3 : 1;   // headless runs each get their own copy of the profile; a visible window can only be one at a time
 // adapter.reset: a command run before every walkthrough to put the app's data back to a known start (for tasks that change settings). Runs share the account, so they go one at a time.
 if (adapterCfg.reset) conc = 1;
 const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
@@ -30,7 +30,10 @@ for (const tf of testFiles) { const tt = readT(tf);
     people.push({ pf, pid }); } }
 for (const { pf, pid } of people) for (const size of sizes) for (let r = 1; r <= (t.runs ?? 5); r++) jobs.push({ pf, pid, size, r });
 const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => { o += d; for (const l of String(d).split('\n')) if (/HUMAN CHECK/.test(l)) console.log(l.trim()); }); p.on('close', c => res({ c, o })); });
-let next = 0, done = 0, resetFails = 0; const results = [];
+let next = 0, done = 0, resetFails = 0;
+{ const { estimate } = await import('./wizard-lib.mjs'); const par = Math.max(1, Math.min(conc, jobs.length)), est = estimate(jobs.length, par);
+  console.log(`${jobs.length} walkthrough${jobs.length === 1 ? '' : 's'}, ${par} at a time, ${est.text}.`);
+  if (adapterCfg.browser?.headless === false) console.log('NOTICE: a browser window will open and may open and close during this run. It can take focus and get in the way of other work.'); } const results = [];
 const live = new Map();   // runs in progress, for the heartbeat
 const beat = setInterval(() => { if (!live.size) return; const parts = [...live.keys()].map(id => { let n = 0; try { n = fs.readdirSync(path.join(out, 'runs', id, 'steps')).filter(f => /^\d+\.png$/.test(f)).length; } catch {} return `${id.replace('__', ' ').replace('__', ' ')} (step ${n})`; }); console.log(`... working: ${parts.join(', ')}`); }, 30000);
 const pids = people.map(x => x.pid), szs = sizes;

@@ -33,10 +33,16 @@ const tries = inCodexSandbox ? [] : [
   ['WebKit (Safari engine)', () => webkit.launch()],
 ];
 const usable = [];
-for (const [label, launch] of tries) {
+// The browser check starts real browsers (windows can flash): reuse a good result for a day unless asked to repeat it.
+const CACHE = path.join(SUI_HOME, 'doctor-cache.json');
+const cache = (() => { try { return JSON.parse(fs.readFileSync(CACHE, 'utf8')); } catch { return null; } })();
+const fresh = !!cache && cache.playwright === pwVersion && cache.platform === process.platform && Date.now() - cache.at < 24 * 3600e3 && cache.usable?.length && !live && !args.includes('--fresh') && !args.includes('--browsers') && !inCodexSandbox;
+if (fresh) { for (const u of cache.usable) { usable.push(u); add('browser', 'ok', `${u} worked ${Date.now() - cache.at < 3600e3 ? 'under an hour' : Math.round((Date.now() - cache.at) / 3600e3) + ' h'} ago (cached; add --fresh to test again)`); } }
+for (const [label, launch] of (fresh ? [] : tries)) {
   try { const b = await launch(); const p = await b.newPage(); await p.setContent('<title>x</title><h1>ok</h1>'); const shot = await p.screenshot(); await b.close(); if (shot.length > 500) { usable.push(label); add('browser', 'ok', `${label} starts and takes screenshots`); } }
   catch (e) { add('browser', label.includes('bundled') || label.includes('WebKit') ? 'info' : 'info', `${label}: not available (${String(e).split('\n')[0].replace(/^Error: browserType.launch: /, '').slice(0, 80)})`); }
 }
+if (!fresh && usable.length && !inCodexSandbox) { try { fs.mkdirSync(SUI_HOME, { recursive: true }); fs.writeFileSync(CACHE, JSON.stringify({ at: Date.now(), playwright: pwVersion, platform: process.platform, usable })); } catch {} }
 if (inCodexSandbox) add('browser', 'fail', 'Running inside Codex\'s sandbox: browsers cannot start here (they crash, and macOS shows "quit unexpectedly" dialogs), so they were not tried', 'Run this command again outside the sandbox: ask Codex for permission to run it without the sandbox (do the same for scan, sizes, copy, login and batch). If you have already done that and still see this message, run: bin/sw doctor --browsers');
 else if (!usable.length) add('browser', 'fail', 'No browser can be started', 'Install Google Chrome or Microsoft Edge, or run: sw setup --browsers (downloads Chromium, about 150 MB)');
 else if (!usable.some(u => /Chromium|Chrome|Edge/.test(u))) add('browser', 'fail', 'Only WebKit works; desktop sizes need a Chromium-based browser', 'Install Google Chrome, or run: sw setup --browsers');

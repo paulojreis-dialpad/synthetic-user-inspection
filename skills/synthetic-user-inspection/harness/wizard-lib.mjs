@@ -25,3 +25,9 @@ export function resolve(a) {
 }
 export const patienceToDeadEnds = s => Number((String(s).match(/(\d+)/) || [, 3])[1]);
 export const sizeNames = () => Object.keys(presets.presets);
+
+// How long a set of walkthroughs takes: about 1 to 3 minutes each (more for long tasks), several at a time, plus about a minute for the size check.
+export function estimate(runs, parallel = 1) {
+  const rounds = Math.ceil(runs / Math.max(1, parallel)), lo = Math.max(1, Math.round(rounds * 1 + 1)), hi = Math.round(rounds * 3 + 2);
+  return { lo, hi, text: runs ? (lo === hi ? `about ${lo} minutes` : `about ${lo} to ${hi} minutes`) : 'about a minute' };
+}

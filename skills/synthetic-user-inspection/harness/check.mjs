@@ -4,7 +4,18 @@ import { wizard, readAnswers, resolve, NO_CHECK, sizeNames } from './wizard-lib.
 
 const file = process.argv[2]; const asText = process.argv.includes('--text');
 if (!file) { console.error('usage: sw check ANSWERS.yaml'); process.exit(2); }
-const raw = readAnswers(file), a = resolve(raw), ack = new Set(raw._acknowledged || []);
+let raw = readAnswers(file);
+const filled = [];
+if (process.argv.includes('--fill-defaults')) {   // fast path: every unanswered field that has a default gets it; the check below then lists what is really missing
+  for (const step of wizard.steps) for (const f of step.fields) {
+    if (f.default === undefined) continue;
+    const cur = (raw[step.id] || {})[f.id]; if (!(cur === undefined || cur === null || cur === '' || (Array.isArray(cur) && !cur.length))) continue;
+    if (f.id === 'done_value' || (f.id === 'role' && raw.who?.saved_persona)) continue;
+    raw[step.id] = { ...(raw[step.id] || {}), [f.id]: f.default }; filled.push(`${step.id}.${f.id}`);
+  }
+  if (filled.length) { const { default: YAML } = await import('yaml'); (await import('node:fs')).writeFileSync(file, YAML.stringify(raw, { lineWidth: 0 })); }
+}
+const a = resolve(raw), ack = new Set(raw._acknowledged || []);
 const total = wizard.steps.length;
 const missing = [], thin = [];
 const miss = (step, f, why) => missing.push({ step, field: f.id, ask: f.ask, kind: f.kind, options: f.options, default: f.default, hint: f.hint, why });
@@ -49,7 +60,7 @@ if (firstMissing && (!firstThin || idx(firstMissing.step) <= idx(firstThin.step)
 else if (firstThin) next = { step: firstThin.step, reason: 'thin', followups: thin.filter(t => t.step === firstThin.step) };
 else { const s = wizard.steps.find(s => !raw[s.id]); if (s) next = { step: s.id, reason: 'not asked yet', fields: s.fields.map(f => ({ field: f.id, ask: f.ask, kind: f.kind, options: f.options, default: f.default, hint: f.hint })) }; }
 const ready = !missing.length && !thin.length && wizard.steps.every(s => raw[s.id] || s.id === 'review');
-const out = { ready_to_build: ready && !!raw.review, ready_for_review: ready, progress: next ? `Step ${idx(next.step) + 1} of ${total}` : `Step ${total} of ${total}`, next, missing, thin, steps_answered: wizard.steps.filter(s => raw[s.id]).map(s => s.id) };
+const out = { ...(filled.length ? { filled_defaults: filled } : {}), ready_to_build: ready && !!raw.review, ready_for_review: ready, progress: next ? `Step ${idx(next.step) + 1} of ${total}` : `Step ${total} of ${total}`, next, missing, thin, steps_answered: wizard.steps.filter(s => raw[s.id]).map(s => s.id) };
 if (asText) { console.log(out.ready_to_build ? 'Ready to build.' : out.progress); for (const m of missing) console.log(`missing  [${m.step}] ${m.ask}`); for (const t of thin) console.log(`thin     [${t.step}] ${t.problem}\n         ask: ${t.followup}`); if (next && !missing.length && !thin.length) console.log(`next     ${next.step}`); }
 else console.log(JSON.stringify(out, null, 2));
 process.exit(0);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds } from './wizard-lib.mjs';
+import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate } from './wizard-lib.mjs';
 import { SUI_HOME } from './env.mjs';
 
 const file = process.argv[2]; if (!file) { console.error('usage: sw build ANSWERS.yaml [--out DIR]'); process.exit(2); }
@@ -32,7 +32,7 @@ const startUrl = /^https?:/.test(a.flow.start || '') ? a.flow.start : a.link.url
 const sc = a.flow.done_when === NO_CHECK || !a.flow.done_value ? undefined : /address/i.test(a.flow.done_when) ? { urlIncludes: a.flow.done_value } : { textIncludes: a.flow.done_value };
 write('task.yaml', { task: { id: slug(a.flow.goal).slice(0, 30), goal: a.flow.goal, start: { url: new URL(startUrl).pathname + new URL(startUrl).search }, ...(sc ? { success_check: sc } : {}), budget: { max_steps: 25, max_backtracks: 4 } } });
 
-const profile = (scan.signInNeeded || scan.humanCheck) ? { browser: { profile: `~/.synthetic-user-inspection/profiles/${slug(u.hostname)}`, headless: false } } : {};
+const profile = (scan.signInNeeded || scan.humanCheck) ? { browser: { profile: `~/.synthetic-user-inspection/profiles/${slug(u.hostname)}`, headless: true } } : {};
 // allowedHosts ['*'] (read-only): the persona may follow links to other sites; sign-in, buying and deleting stay blocked below
 write('adapter.yaml', { adapter: { id: slug(u.hostname), start: { base: u.origin, url: u.pathname + u.search }, ...profile,
   safety: { allowedHosts: ['*', u.hostname], blockedClickNames: ['^delete', '^remove', '^buy', '^pay', '^purchase', '^place order', '^send', 'sign out', 'log out', '^upgrade'] } } });
@@ -50,5 +50,7 @@ if (String(a.review.save_persona) === 'yes') {
   saved = id;
 }
 const nRuns = checks.includes('walkthrough') ? Number(a.review.runs) * sizes.length : 0;
-console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, sizes, saved_person: saved,
+const needsLogin = !!(scan.signInNeeded || scan.humanCheck), parallel = nRuns ? Math.min(3, nRuns) : 1, est = estimate(nRuns, parallel);
+console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, runs: nRuns, minutes: est.text, parallel, sizes, saved_person: saved,
+  needs_login: needsLogin, visible_window: needsLogin ? (scan.humanCheck ? 'a browser window opens for you once to pass the site\'s human check, and again during a run if the site asks again' : 'a browser window opens for you once to sign in') : false,
   run_with: `sw batch --test ${path.join(dir, 'test.yaml')} --out <run folder>`, note: nRuns ? `${nRuns} walkthrough runs (${a.review.runs} per size), then the size check` : 'size check only' }, null, 2));

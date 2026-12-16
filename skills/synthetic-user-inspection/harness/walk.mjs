@@ -114,7 +114,7 @@ const rematch = (it, now) => now.items.filter(i => i.frame === it.frame && i.tag
 for (let step = 1; step <= MAX_STEPS; step++) {
   // Human check (captcha, "are you a robot"): never bypassed. A person handles it in a visible window; the run waits, or ends.
   if (await isCheck()) {
-    if (!visible) { console.error(`HUMAN CHECK: a check is blocking the page. Opening a visible window for you (${path.basename(out)}).`); try { await showToPerson(); } catch (e) { outcome = 'blocked_by_check'; log.push({ step, note: 'a human check is shown and a visible window could not be opened: ' + e.message }); break; } }
+    if (!visible) { console.error(`HUMAN CHECK: the site is showing a check. A browser window is opening now and may take focus (${path.basename(out)}).`); try { await showToPerson(); } catch (e) { outcome = 'blocked_by_check'; log.push({ step, note: 'a human check is shown and a visible window could not be opened: ' + e.message }); break; } }
     await dismissOverlays(page).catch(() => []);   // a consent dialog in the fresh window must not cover the check
     if (await isCheck()) {
       console.error(`HUMAN CHECK: please pass the check in the browser window now (waiting up to 5 minutes). Run: ${path.basename(out)}`);

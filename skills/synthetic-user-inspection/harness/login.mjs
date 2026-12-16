@@ -23,6 +23,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const YAML = (await import('yaml')).default, { chromium } = await import('playwright');
   const i = process.argv.indexOf('--adapter'); const a = YAML.parse(fs.readFileSync(process.argv[i + 1], 'utf8')).adapter;
   if (!a.browser?.profile) throw new Error('adapter has no browser.profile');
+  console.log('NOTICE: a browser window is opening now and may take focus. Sign in or pass the check in it, then close it.');
   const ctx = await chromium.launchPersistentContext(a.browser.profile.replace(/^~/, process.env.HOME), { ...(a.browser.channel ? { channel: a.browser.channel } : {}), headless: false, viewport: null, locale: 'en-GB' });
   const page = ctx.pages()[0] ?? await ctx.newPage(); await page.goto(a.start.base + (a.start.url ?? '/'));
   console.log('Window open. Complete any sign-in or check yourself, then close the window.');
