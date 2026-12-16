@@ -1,7 +1,7 @@
 node_modules/
 runs/
 personas/
-tests/
+/skills/synthetic-user-inspection/tests/
 sui/
 .DS_Store
 *.log
