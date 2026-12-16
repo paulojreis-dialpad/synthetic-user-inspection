@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Fast path for a first message with a site and a goal, estimate and smaller default scope, browser-window notice, shorter messages, repeats default 3.
+
 ## 0.2.0
 
 Wording: output now speaks of synthetic personas, never of people or users, and says plainly that real users must confirm every hypothesis.
