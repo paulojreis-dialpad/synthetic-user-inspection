@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The report opens in the browser when it is built (off with SUI_NO_OPEN=1 or --no-open). `sw batch` keeps a one-line progress file with time left and `sw progress <run folder>` prints it; the skill tells the agent to relay it every minute.
+
 Fast path for a first message with a site and a goal, estimate and smaller default scope, browser-window notice, shorter messages, repeats default 3.
 
 ## 0.2.0

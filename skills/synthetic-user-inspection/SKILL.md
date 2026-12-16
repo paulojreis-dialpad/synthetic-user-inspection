@@ -62,16 +62,18 @@ The questions live in `wizard.yaml`. Read it and follow it.
 
 1. `bin/sw build answers.yaml` writes the test files and prints the test folder, `runs` and `minutes`.
 2. `bin/sw batch --test <test folder>/test.yaml` (for several personas, build one test folder per persona with the same link, task and sizes, and pass every one: `bin/sw batch --test A/test.yaml --test B/test.yaml`; it writes to a `runs/<timestamp>` folder inside the test folder unless you pass `--out`). It runs the walkthroughs, then the size check. The model commands used are the author's own `claude` or `codex` (`--provider` in test.yaml); no API key.
-3. Run the batch in the background and read its output as it goes. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK` (give the notice above first when you can foresee it). When you see it, tell the person running the skill to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask them to type a command.
+3. Pass `--out <test folder>/runs/<name>` so you know the run folder, and run the batch in the background. Do not wait silently: about every minute, run `bin/sw progress <run folder>` (it prints one line: walkthroughs done, what is running, time left) and tell the person running the skill that line in one short sentence, without being asked. Also read the batch's own output for `HUMAN CHECK` lines. A run that meets a human check (captcha, "confirm you are human") opens a visible browser window by itself and prints a line starting `HUMAN CHECK` (give the notice above first when you can foresee it). When you see it, tell the person running the skill to pass the check in that window; the run waits up to 5 minutes and then continues. Never pass or work around a check yourself and never ask them to type a command.
 
 ## Reporting
 
 There is always ONE consolidated report for the whole review, whatever the number of synthetic personas: issues merged across personas, runs and sizes, with a "how the synthetic personas fared" table. Never hand over one report per persona. If separate batches were already run, `bin/sw combine <run folder> <run folder>... --out DIR` merges them into one report.
 
-Show progress as personas and sizes ("persona 2 of 4, size 3 of 5"), never as time. `bin/sw batch` prints lines in that form; relay them.
+Progress is printed as counts and time left ("3 of 8 walkthroughs done, running persona 2 of 4, size 1 of 2, about 5 min left"). The person running the skill cannot see a background command's output, so you must relay it: see Running, step 3.
 
 
-`bin/sw batch` builds `<run folder>/report.html` at the end (a single file you can send or open): what this can't tell you, screens by size, issues in priority order (hypotheses, not findings), and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes). Tell the person running the skill where it is and summarise the top three issues in your own words, as hypotheses from a synthetic persona, with the check-with-real-users question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
+`bin/sw batch` builds `<run folder>/report.html` at the end and opens it in the browser by itself (it does not open when `SUI_NO_OPEN=1` is set, in CI, or with `--no-open` on `sw report`); say where the file is, and do not open it again.
+
+The report is a single file you can send or open: what this can't tell you, issues in priority order (hypotheses, not findings), how the synthetic personas fared, screens by size, and an appendix. `bin/sw report <run folder>` rebuilds it (for example after `--provider` changes) and opens it again. Summarise the top three issues in your own words, as hypotheses from a synthetic persona, with the check-with-real-users question for each. Do not rewrite the report or add severity. If a run ended in `error` or a page would not load, it is listed under "Problems with the tool itself" in the appendix. `report-outline.md` explains the order and the rules.
 
 ## Short paths (no wizard)
 
