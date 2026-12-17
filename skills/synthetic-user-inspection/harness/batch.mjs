@@ -25,6 +25,13 @@ if (profileSrc && adapterCfg.browser?.headless !== false && !process.env.SUI_NO_
   console.log(pf.line);
   if (pf.visible) { forceVisible = true; process.env.SUI_FORCE_VISIBLE = '1'; }
 }
+// A saved profile that is not signed in would send every persona into a login page. This check is never skipped: --no-probe only skips the headless and asset probes. No override flag.
+if (profileSrc) {
+  const { checkSignedIn } = await import('./preflight.mjs');
+  const si = await checkSignedIn(adapterCfg, (t.base || adapterCfg.start?.base || '') + (adapterCfg.start?.url || '/'));
+  if (si.state === 'no') { console.log(`BLOCKED: not signed in: ${si.reason}`); console.log('No walkthrough was run. Run sw login for this adapter, then try again.'); process.exit(5); }
+  console.log(si.state === 'yes' ? 'Signed in: yes' : `warning: could not check whether the saved browser profile is signed in (${si.reason}). A walkthrough stops by itself if it reaches a sign-in page.`);
+}
 // Same-machine files: a page served from https that loads its bundles from http://localhost fails in a browser the tool starts, and every finding after that is about a broken page.
 if (!process.env.SUI_NO_PROBE && !process.argv.includes('--no-probe')) {
   const { assetPreflight } = await import('./preflight.mjs'), { describeLocalAssets } = await import('./localassets.mjs');
@@ -38,7 +45,9 @@ if (profileSrc && !process.argv.includes('--concurrency')) conc = adapterCfg.bro
 // adapter.reset: a command run before every walkthrough to put the app's data back to a known start (for tasks that change settings). Runs share the account, so they go one at a time.
 if (adapterCfg.reset) conc = 1;
 const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
-const cloneProfile = n => { const dst = cloneDir(n); fs.cpSync(profileSrc, dst, { recursive: true, filter: f => !/(^|\/)(Singleton\w*|lockfile|Cache|Code Cache|GPUCache|Service Worker)$/.test(f) }); return dst; };
+// The copy keeps the saved sign-in (sui-session.json) and leaves out locks and caches.
+const { copyProfile } = await import('./session.mjs');
+const cloneProfile = n => { const dst = cloneDir(n); copyProfile(profileSrc, dst); return dst; };
 const jobs = [];
 const people = [];   // { pf (absolute file), pid (the persona's id, unique) }
 for (const tf of testFiles) { const tt = readT(tf);
@@ -54,6 +63,8 @@ for (const { pf, pid } of people) for (const size of sizes) for (let r = 1; r <=
   for (const w of pw.warnings) console.log('warning: ' + w); }
 const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => { o += d; for (const l of String(d).split('\n')) if (/HUMAN CHECK/.test(l)) console.log(l.trim()); }); p.on('close', c => res({ c, o })); });
 let next = 0, done = 0, resetFails = 0;
+// The first run that ended at a sign-in page: no further walkthrough is started after it (running ones finish).
+let signInStop = null;
 { const { estimate } = await import('./wizard-lib.mjs'); const par = Math.max(1, Math.min(conc, jobs.length)), est = estimate(jobs.length, par);
   console.log(`${jobs.length} walkthrough${jobs.length === 1 ? '' : 's'}, ${par} at a time, ${est.text}.`);
   if (adapterCfg.browser?.headless === false && !forceVisible) console.log('NOTICE: a browser window will open and may open and close during this run. It can take focus and get in the way of other work.'); } const results = [];
@@ -69,7 +80,7 @@ const pids = people.map(x => x.pid), szs = sizes;
 const label = j => `persona ${pids.indexOf(j.pid) + 1} of ${pids.length} (${j.pid}) · size ${szs.indexOf(j.size) + 1} of ${szs.length} (${j.size})` + ((t.runs ?? 5) > 1 ? ` · run ${j.r} of ${t.runs ?? 5}` : '');
 async function worker(wn) {
   const wprofile = profileSrc && conc > 1 ? cloneProfile(wn) : null;
-  while (next < jobs.length) { const j = jobs[next++]; const d = path.join(out, 'runs', `${j.pid}__${j.size}__r${j.r}`);
+  while (next < jobs.length && !signInStop) { const j = jobs[next++]; const d = path.join(out, 'runs', `${j.pid}__${j.size}__r${j.r}`);
     const a = [path.join(here, 'walk.mjs'), '--persona', j.pf, '--task', rel(t.task), '--adapter', rel(t.adapter), '--size', j.size, '--out', d]; if (wprofile) a.push('--profile', wprofile);
     if (t.provider) a.push('--provider', t.provider); if (t.model) a.push('--model', t.model); if (t.exec_model) a.push('--exec-model', t.exec_model); if (t.base) a.push('--base', t.base);
     const id = `${j.pid}__${j.size}__r${j.r}`; live.set(id, 1); console.log(`[start] ${label(j)}`); writeProgress();
@@ -77,26 +88,30 @@ async function worker(wn) {
       console.log(`[reset] ${rr.c === 0 ? 'ok' : 'FAILED'}: ${rr.o.trim().split('\n').pop().slice(0, 160)}`); if (rr.c !== 0 && ++resetFails >= 2) { console.log('STOPPED: the reset command failed twice in a row, so the app or the reset is broken and no walkthrough was run. Check that the app loads (is its local server running?), then run again. Last output: ' + rr.o.trim().split('\n').slice(-3).join(' ').slice(0, 300)); process.exit(3); }
       if (rr.c === 0) resetFails = 0; if (rr.c !== 0) { results.push({ ...j, outcome: 'error', error: 'the reset command failed: ' + rr.o.slice(-200) }); done++; live.delete(id); continue; } }
     const r = await sh(a); live.delete(id); done++; let run; try { run = JSON.parse(fs.readFileSync(path.join(d, 'run.json'), 'utf8')); } catch { run = { outcome: 'error', error: r.o.slice(-300) }; }
-    results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`); }
+    results.push({ ...j, ...run }); console.log(`[${done}/${jobs.length} done] ${label(j)}: ${run.outcome}${run.blocked_reason ? ` (${run.blocked_reason})` : ''} (${run.steps ?? '-'} steps, $${run.cost_usd ?? '-'})`);
+    if (run.blocked_reason === 'sign-in required' && !signInStop) { signInStop = id; console.log(`STOPPED: the session is not signed in (first seen in ${id}). No further walkthrough was started.`); } }
 }
 await Promise.all(Array.from({ length: Math.min(conc, jobs.length) }, (_, i) => worker(i)));
 clearInterval(beat); done = jobs.length; writeProgress(); if (profileSrc) for (let n = 0; n < conc; n++) fs.rmSync(cloneDir(n), { recursive: true, force: true });
-fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
+{ const { deepRedact } = await import('./safety.mjs'); fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(deepRedact(results), null, 1)); }
 // Keep what was asked next to what happened (the outcome judge reads the task from here).
 fs.mkdirSync(path.join(out, 'inputs'), { recursive: true });
 for (const f of [testFile, rel(t.adapter), rel(t.task), path.join(dir, 'answers.yaml')]) { try { fs.copyFileSync(f, path.join(out, 'inputs', path.basename(f))); } catch {} }
 for (const { pf, pid } of people) { try { fs.copyFileSync(pf, path.join(out, 'inputs', `persona-${pid}.yaml`)); } catch {} }
+// Every run stopped at a sign-in page: there is no end page to judge and no signed-in screen to measure, so neither the judge (a model call) nor the size check runs.
+const allSignedOut = results.length > 0 && results.every(r => r.blocked_reason === 'sign-in required');
+if (allSignedOut) console.log('Outcome check and size check skipped: every walkthrough stopped at a sign-in page.');
 // Where the runs ended and whether that page meets the goal: one model call per distinct end page. It runs while the size check runs.
-const outcomeP = results.length
+const outcomeP = results.length && !allSignedOut
   ? import('./outcome.mjs').then(m => m.buildOutcome(out, { provider: t.provider, model: t.model, noJudge: process.argv.includes('--no-judge') }).then(o => ({ o, line: m.outcomeLine(o) }))).catch(e => ({ line: `Outcome: not worked out (${e.message})` }))
   : Promise.resolve(null);
 // Sweep over every screen any run visited, plus adapter-listed extras.
 const urls = new Map();
-for (const r of results) { try { for (const s of JSON.parse(fs.readFileSync(path.join(out, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), 'utf8'))) if (s.url) urls.set(s.url, s.url); } catch {} }
+for (const r of results) { if (r.blocked_reason === 'sign-in required') continue; try { for (const s of JSON.parse(fs.readFileSync(path.join(out, 'runs', `${r.pid}__${r.size}__r${r.r}`, 'steps.json'), 'utf8'))) if (s.url) urls.set(s.url, s.url); } catch {} }
 const extra = t.extra_screens ? JSON.parse(fs.readFileSync(rel(t.extra_screens), 'utf8')) : [];
 const screens = [...[...urls.keys()].slice(0, t.max_sweep_screens ?? 99).map((u, i) => ({ id: `visited-${i + 1}`, url: u })), ...extra];
 const sf = path.join(out, 'screens.json'); fs.writeFileSync(sf, JSON.stringify(screens, null, 1));
-const doSweep = !t.checks || t.checks.includes('sizes');
+const doSweep = (!t.checks || t.checks.includes('sizes')) && !allSignedOut;
 const sweepP = !doSweep ? Promise.resolve({ o: 'size check skipped' }) : sh([path.join(here, 'sweep.mjs'), '--screens', sf, '--out', path.join(out, 'sweep'), '--sizes', (t.sweep_sizes ?? sizes).join(','), '--zoom', (t.zoom ?? [1]).join(','), '--base', t.base ?? adapterCfg.start?.base ?? '', '--adapter', rel(t.adapter)]);
 const [sw, oc] = await Promise.all([sweepP, outcomeP]);
 console.log(sw.o.trim().split('\n').pop());

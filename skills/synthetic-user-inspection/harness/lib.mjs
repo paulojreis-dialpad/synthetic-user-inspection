@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 // Wording of human checks (captchas, bot screens). Matching one means: stop and let a person handle it, never the persona.
 import { grantLocalDev } from './localassets.mjs';
+import { restoreSession } from './session.mjs';
 export const HUMAN_CHECK = /captcha|are you a person or a robot|verify(ing)? you are (a )?human|unusual traffic|just a moment|performing security verification|security verification|quick check before|confirm you are (a )?human|tick the box|cloudflare asks|checking (if|that) you are (a )?human|checking your browser|attention required|protect against malicious bots|ray id/i;
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,6 +37,8 @@ export async function openContext(size, zoom = 1, browserCfg = null) {
     // A visible window is for a person: use its real size (window = preset plus the browser's own toolbar), never an emulated size that can disagree with it.
     const context = await launchPersistent(dir, { ...(browserCfg.channel ? { channel: browserCfg.channel } : {}), headless, locale: 'en-GB',
       ...(headless ? { viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch } : { viewport: null, args: [`--window-size=${Math.round(size.width / zoom)},${Math.round(size.height / zoom) + 90}`, '--window-position=0,0'] }) });
+    // Session cookies do not survive a browser restart; put back the ones `sw login` saved, before any page loads.
+    await restoreSession(context, dir, { hours: browserCfg.sessionHours });
     if (browserCfg.localDevAssets) await grantLocalDev(context, browserCfg.localDevOrigins);
     return { browser: { close: () => context.close() }, context, engine: 'chromium (saved profile)' + (browserCfg.localDevAssets ? ', local network access allowed' : '') };
   }
