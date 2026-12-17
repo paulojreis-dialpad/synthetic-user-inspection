@@ -119,3 +119,4 @@ if (oc) console.log(oc.line);
 const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0) + (oc?.o?.cost_usd || 0);
 if (!process.argv.includes('--no-report')) { const rp = await sh([path.join(here, 'report.mjs'), out]); console.log(rp.o.trim().split('\n').slice(-3).join('\n')); }
 console.log(`done: ${results.length} runs, $${cost.toFixed(2)} model cost (plan quota), out: ${out}`);
+if (signInStop) process.exitCode = 5;   // the batch stopped because the session was not signed in: not a success, whatever the report says

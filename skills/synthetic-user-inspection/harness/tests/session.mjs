@@ -254,7 +254,7 @@ fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(process.env.STUB_MOD
         const before = calls();
         const r2 = await batchCopy(['--test', g2.tf, '--out', g2.out, '--concurrency', '2', '--no-probe'], { STUB_MS: '1500' });
         let res2 = []; try { res2 = JSON.parse(fs.readFileSync(path.join(g2.out, 'results.json'), 'utf8')); } catch {}
-        check('batch: with the saved session the sign-in check passes ("Signed in: yes") and the walkthroughs start' + (r2.c !== 0 ? ` (exit ${r2.c}: ${r2.o.slice(-300)})` : ''), r2.c === 0 && /^Signed in: yes$/m.test(r2.o) && r2.started.length > 0);
+        check('batch: with the saved session the sign-in check passes ("Signed in: yes") and the walkthroughs start' + (r2.c !== 5 ? ` (exit ${r2.c}: ${r2.o.slice(-300)})` : ''), r2.c === 5 && /^Signed in: yes$/m.test(r2.o) && r2.started.length > 0);
         check('batch: each parallel worker\'s copy of the profile carries the saved session', r2.started.length > 0 && r2.started.every(s => s.clone && s.session));
         check('batch: after the first run that ended at a sign-in page no new walkthrough starts; the one already running finishes (2 started of 6)', r2.started.length === 2 && res2.length === 2 && res2.every(x => x.blocked_reason === 'sign-in required'));
         const stopped = r2.o.match(/^STOPPED: the session is not signed in \(first seen in (\S+)\)\. No further walkthrough was started\.$/gm) || [];
@@ -278,7 +278,7 @@ fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(process.env.STUB_MOD
           console.log('skip  batch: fail-fast with a real walk against a login page: walk.mjs does not stop at a sign-in wall in this branch yet (run.json outcome: ' + (rj.outcome || 'none') + '); the stub-walk checks above cover the batch side');
         } else {
           const rb = await run('batch.mjs', ['--test', probe.tf, '--out', path.join(probe.d, 'out'), '--concurrency', '1', '--no-probe']);
-          check('batch: a real walk that meets a login page stops before any model call, and the batch starts no second walkthrough' + (rb.c !== 0 ? ': ' + rb.o.slice(-300) : ''), rb.c === 0 && calls() === c0 && /^STOPPED: the session is not signed in/m.test(rb.o) && !/\[2\/3 done\]/.test(rb.o));
+          check('batch: a real walk that meets a login page stops before any model call, and the batch starts no second walkthrough' + (rb.c !== 5 ? ': ' + rb.o.slice(-300) : ''), rb.c === 5 && calls() === c0 && /^STOPPED: the session is not signed in/m.test(rb.o) && !/\[2\/3 done\]/.test(rb.o));
         }
       } finally {
         process.env.PATH = oldPath; if (oldProv === undefined) delete process.env.SUI_PROVIDER; else process.env.SUI_PROVIDER = oldProv;
