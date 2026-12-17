@@ -104,6 +104,17 @@ When it applies: the app's HTML is served from https but its scripts and styles 
 
 What is relaxed: Chromium's `local-network-access` permission, granted to this tool's own browser for the adapter's start origin and its named (non-wildcard) allowed hosts, nothing else. No web-security flags, no ignored certificate errors. Off by default. Chromium only: WebKit presets run as Chromium mobile emulation and the run says so. The target must be a build the person trusts, because the page can then request anything on this machine. The report's "What this can't tell you" says that the run allowed local-network access.
 
+## Sign-in walls and what the tool refuses to do
+
+The persona never signs in. This is enforced in code, not by the persona's good behaviour:
+- **Hard stop.** Before every persona turn the tool checks where the browser is. A sign-in page (a password field, an identity-provider host such as Okta or Google sign-in, a sign-in address that asks for a username or email, or the app redirecting to one) ends the run as `blocked: sign-in required`, with no model call and nothing typed or clicked. Redirects to hosts that the adapter does not name also stop the run (`blocked: left the allowed hosts`). The terminal says `SIGN-IN REQUIRED: ...`. When you see it, tell the person plainly that the session is not signed in and run `bin/sw login` again.
+- **Credentials and emails are never typed.** A password, one-time-code or username field, and any real-looking email address that the author did not write in the persona, task or adapter, are refused in code. Made-up addresses on reserved domains (`alex.morgan@example.invalid`) are fine. What the persona tried to type is not stored.
+- **Stored text is masked.** Emails become `[email]` in steps, results, run files and the report.
+- **Only the start host by default.** `bin/sw build` writes `allowedHosts: [<start host>]`. The persona may follow links to other sites only when the author asks for it: set `link.allow_other_sites: yes` in `answers.yaml` (the adapter then has `allowedHosts: ['*', host]`); say that it makes the run broader.
+- **The model command can see the account email.** With a Claude login the `claude` command adds the account email to every call and no setting hides it (`bin/sw doctor --context` shows what it sees). The code guards above are what stop it reaching a form. Do not put secrets in task or persona text.
+
+After `bin/sw login` the tool re-opens the start page headless with the saved profile and prints `Signed in: yes`, `Signed in: no (...)` (exit 3) or `Signed in: unknown (...)`. Never start a batch after `no`. `bin/sw batch` repeats the check and refuses (exit 5), and it stops at the first run that meets a sign-in wall. If most runs ended at a sign-in page the report says "The session was not signed in", lists no issues and does not open itself: do not summarise it as findings. Session cookies are saved at login (`sui-session.json` beside the profile, readable only by you) because many single sign-on systems use cookies that a closed browser would otherwise drop.
+
 ## Rules
 
 - Never present output as what users said or did. Never as rates, scores, pass or fail, or "% of users"; counts are counts of runs or synthetic personas.

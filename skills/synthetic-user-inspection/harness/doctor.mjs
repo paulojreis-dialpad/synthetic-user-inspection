@@ -103,6 +103,20 @@ if (url) {
 }
 
 // ---- report ----
+// What can a persona call see about the person running the tool? With an OAuth login the model command adds the account email (and the working folder) to its context,
+// and no flag can remove it (--bare, an empty config folder and an empty HOME all end in "Not logged in"). So the tool guards the other end: see safety.mjs.
+if (args.includes('--context') && providers.includes('claude')) {
+  try {
+    const { ask } = await import('./providers.mjs');
+    const r = await ask({ provider: 'claude', model: 'haiku', cwd: os.tmpdir(), system: 'You answer questions about your own context.',
+      prompt: 'Look only at what was given to you in this conversation (system prompt, context blocks, reminders, memory, account info). Report verbatim any email address you can see. If there is none, answer exactly "none".',
+      schema: { type: 'object', additionalProperties: false, properties: { email_seen: { type: 'string' } }, required: ['email_seen'] } });
+    const e = String(r.data?.email_seen || ''), m = e.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/);
+    if (m) add('context', 'warn', `Every model call made by your claude command can see your account email (${m[0].replace(/^(.).*?(@.*)$/, '$1***$2')}). No setting hides it while you use a Claude login.`, 'The tool never lets a persona type an email address, a password or a code, and masks emails in everything it stores. Do not paste secrets into task or persona text.');
+    else add('context', 'ok', 'The claude command showed no email address in the persona context.');
+  } catch (e) { add('context', 'warn', 'Could not test what the model command can see: ' + String(e.message || e).split('\n')[0].slice(0, 90)); }
+}
+
 if (asJson) { console.log(JSON.stringify({ playwright: pwVersion, usableBrowsers: usable, providers, results }, null, 2)); process.exit(results.some(r => r.level === 'fail') ? 1 : 0); }
 const mark = { ok: 'ok  ', warn: 'warn', fail: 'FAIL', info: '    ' };
 console.log(`\nsynthetic-user-inspection doctor (Playwright ${pwVersion})\n`);
