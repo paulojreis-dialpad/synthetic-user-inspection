@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cut-off text</title>
+<style>
+body{margin:0;font:16px/1.4 system-ui,sans-serif}
+.abs{position:absolute}
+.ell{width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+</style>
+<body>
+<!-- cut -->
+<div id="real" class="abs ell" style="left:20px;top:20px">Departure airport and terminal</div>
+<div id="clamp" class="abs" style="left:20px;top:60px;width:160px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">This is a long description that needs many more than two lines of text to be shown in full, so the rest is hidden by the clamp.</div>
+<div id="inner" class="abs" style="left:20px;top:160px;width:80px;overflow:hidden"><span style="white-space:nowrap">Long inner label here</span></div>
+<div id="badtitle" class="abs ell" style="left:20px;top:200px" title="Arrival">Arrival airport and terminal</div>
+<!-- not cut -->
+<div id="fits" class="abs ell" style="left:20px;top:240px">Short</div>
+<a id="social" class="abs" style="left:20px;top:280px;display:block;width:100px;height:24px;overflow:hidden">Facebook<i style="position:absolute;left:300px;top:0;width:20px;height:20px"></i></a>
+<a id="replaced" class="abs" style="left:20px;top:320px;display:block;width:24px;height:24px;overflow:hidden;white-space:nowrap;text-indent:-9999px">Follow us on Twitter</a>
+<a id="sronly" class="abs" style="left:60px;top:320px;display:block;width:24px;height:24px;overflow:hidden"><span class="sr">Follow us on Instagram</span></a>
+<div id="titled" class="abs ell" style="left:20px;top:360px" title="Departure airport and terminal">Departure airport and terminal</div>
+<div id="labelled" class="abs ell" style="left:20px;top:400px" aria-label="Departure airport and terminal">Departure airport and terminal</div>
+<div id="scroller" class="abs" style="left:20px;top:440px;width:80px;overflow:auto;white-space:nowrap">Scrollable long text goes here</div>
+<div id="collapsed" class="abs" style="left:200px;top:20px;width:150px;height:0;overflow:hidden">Collapsed answer text</div>
+<div id="offcut" class="abs ell" style="left:-300px;top:480px">Hidden off to the left</div>
+</body>

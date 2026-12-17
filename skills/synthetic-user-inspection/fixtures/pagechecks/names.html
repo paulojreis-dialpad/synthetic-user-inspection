@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Control names</title>
+<style>
+body{margin:0;font:16px/1.4 system-ui,sans-serif}
+.abs{position:absolute}
+summary.item::after{content:"Contacts"}
+#shadowhost{position:absolute;left:20px;top:300px}
+</style>
+<body>
+<!-- named, by different routes -->
+<img id="launcher-img" class="abs" style="left:20px;top:20px;width:199px;height:56px;cursor:pointer" alt="Need help?" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='199' height='56'%3E%3Crect width='199' height='56' rx='28' fill='%23ddd'/%3E%3C/svg%3E">
+<button id="labelledby" class="abs" style="left:20px;top:100px;width:40px;height:40px" aria-labelledby="lbl"></button><span id="lbl" style="display:none">Open menu</span>
+<button id="svgtitle" class="abs" style="left:80px;top:100px;width:40px;height:40px"><svg width="16" height="16"><title>Close</title><path d="M0 0L16 16"/></svg></button>
+<button id="arialabel" class="abs" style="left:140px;top:100px;width:40px;height:40px" aria-label="Search"><svg width="16" height="16"></svg></button>
+<button id="imgalt" class="abs" style="left:200px;top:100px;width:40px;height:40px"><img alt="Settings" width="16" height="16" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></button>
+<div id="overlay-launcher" class="abs" role="button" tabindex="0" style="left:260px;top:20px;width:160px;height:56px;cursor:pointer;border:1px solid #888;border-radius:28px"><img alt="" width="40" height="40" style="margin:8px" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><span class="abs" style="left:60px;top:16px">Chat with us</span></div>
+<details class="abs" style="left:20px;top:160px"><summary id="pseudo" class="item" style="display:block;width:200px;height:30px"></summary></details>
+<div id="shadowhost"><span>Contacts and roles</span></div>
+<img id="over-img" class="abs" style="left:440px;top:20px;width:160px;height:56px;cursor:pointer" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='56'%3E%3Crect width='160' height='56' rx='28' fill='%23ddd'/%3E%3C/svg%3E"><span class="abs" style="left:480px;top:34px">Talk to us</span>
+<!-- not named -->
+<button id="icon-only" class="abs" style="left:20px;top:240px;width:40px;height:40px"><svg width="16" height="16"><path d="M0 0L16 16"/></svg></button>
+<img id="decorative" class="abs" style="left:80px;top:240px;width:60px;height:40px;cursor:pointer" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<button id="symbols" class="abs" style="left:160px;top:240px;width:40px;height:40px">&times;</button>
+<script>
+const h = document.getElementById('shadowhost'), root = h.attachShadow({ mode: 'open' });
+root.innerHTML = '<button id="slotted" style="width:200px;height:36px"><slot></slot></button>';
+</script>
+</body>
