@@ -10,6 +10,7 @@ steps:
     after: "Run `sw scan <url>` and tell the person running the skill, in a sentence or two, what it found: reachable or not, any sign-in or human check, and the main labels. If a sign-in or human check is shown, explain that they will be asked to handle it in a browser window (`sw login`); never try to get past it."
     fields:
       - { id: url, ask: "The link", kind: text, required: true }
+      - { id: local_dev_assets, ask: "Is this a local development build whose scripts and styles come from a dev server on this machine?", kind: choice, options: [ "no", "yes" ], default: "no", optional: true, hint: "Only ask when `sw scan` reports a blocking finding about files from this machine (localhost). Yes lets this tool's own browser reach this machine (Chromium only); the person must trust the build. See SKILL.md, Testing a local dev build." }
 
   - id: flow
     title: The flow to test

@@ -94,6 +94,16 @@ Both build a `report.html` and print its path.
 
 Open `report.html` (or its screenshots) and look at them yourself: the "Screens by size" grid and the screenshot under each issue. A screenshot must show the real app (not a loading screen, a blank page or a sign-in wall) and must show what its issue describes. Say in your reply that you looked, and list anything you could not check. If something is wrong, say so plainly and rebuild with `bin/sw report <run folder>` or re-run; never hand over a report you have not looked at. The tool lints for blank screenshots and lists them under "Problems with the tool itself", so read that list too.
 
+## Testing a local dev build
+
+When it applies: the app's HTML is served from https but its scripts and styles come from a dev server on this machine (http://localhost:9000/static/...). A desktop Chrome loads them after a one-time local-network permission; a browser this tool starts cannot, so the page renders unstyled ("Is this page missing styles? Make sure your local development webserver is running").
+
+1. `bin/sw scan <url>` now reports this: `blocking` is not empty and the first note starts with `BLOCKING:`, naming the files and saying whether the browser blocked them. **Stop.** Do not sign in or start a batch; tell the person in two sentences what failed and why it matters.
+2. If they say it is a local development build they trust, run `bin/sw scan <url> --local-dev` and set `link.local_dev_assets: yes` in `answers.yaml` (`bin/sw build` then writes `browser.localDevAssets: true` into the adapter; in a hand-written adapter add `browser: { localDevAssets: true }`). For `sw sizes` and `sw walk` pass `--local-dev`.
+3. If a blocking finding remains with the permission on, the dev server is probably not running: ask them to start it. `bin/sw batch` re-checks before any walkthrough and stops with BLOCKED (exit 4) unless `--allow-local-asset-failures`; the report then lists it under "Problems with the tool itself".
+
+What is relaxed: Chromium's `local-network-access` permission, granted to this tool's own browser for the adapter's start origin and its named (non-wildcard) allowed hosts, nothing else. No web-security flags, no ignored certificate errors. Off by default. Chromium only: WebKit presets run as Chromium mobile emulation and the run says so. The target must be a build the person trusts, because the page can then request anything on this machine. The report's "What this can't tell you" says that the run allowed local-network access.
+
 ## Rules
 
 - Never present output as what users said or did. Never as rates, scores, pass or fail, or "% of users"; counts are counts of runs or synthetic personas.

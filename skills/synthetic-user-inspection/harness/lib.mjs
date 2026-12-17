@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Wording of human checks (captchas, bot screens). Matching one means: stop and let a person handle it, never the persona.
+import { grantLocalDev } from './localassets.mjs';
 export const HUMAN_CHECK = /captcha|are you a person or a robot|verify(ing)? you are (a )?human|unusual traffic|just a moment|performing security verification|security verification|quick check before|confirm you are (a )?human|tick the box|cloudflare asks|checking (if|that) you are (a )?human|checking your browser|attention required|protect against malicious bots|ray id/i;
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,14 +36,16 @@ export async function openContext(size, zoom = 1, browserCfg = null) {
     // A visible window is for a person: use its real size (window = preset plus the browser's own toolbar), never an emulated size that can disagree with it.
     const context = await launchPersistent(dir, { ...(browserCfg.channel ? { channel: browserCfg.channel } : {}), headless, locale: 'en-GB',
       ...(headless ? { viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch } : { viewport: null, args: [`--window-size=${Math.round(size.width / zoom)},${Math.round(size.height / zoom) + 90}`, '--window-position=0,0'] }) });
-    return { browser: { close: () => context.close() }, context, engine: 'chromium (saved profile)' };
+    if (browserCfg.localDevAssets) await grantLocalDev(context, browserCfg.localDevOrigins);
+    return { browser: { close: () => context.close() }, context, engine: 'chromium (saved profile)' + (browserCfg.localDevAssets ? ', local network access allowed' : '') };
   }
   let browser, engine; const mobileEmulation = !!size.touch;
-  if (size.engine === 'webkit') {
+  if (size.engine === 'webkit' && !browserCfg?.localDevAssets) {
     try { browser = await webkit.launch(); engine = 'webkit'; }
     catch { browser = await launchChromium(); engine = 'chromium (WebKit not installed, mobile emulation)'; }
-  } else { browser = await launchChromium(); engine = 'chromium'; }
+  } else { browser = await launchChromium(); engine = size.engine === 'webkit' ? 'chromium (local network access needs Chromium, so mobile emulation instead of WebKit)' : 'chromium'; }
   const context = await browser.newContext({ locale: 'en-GB', viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch, isMobile: mobileEmulation });
+  if (browserCfg?.localDevAssets) { await grantLocalDev(context, browserCfg.localDevOrigins); engine += ', local network access allowed'; }
   return { browser, context, engine };
 }
 

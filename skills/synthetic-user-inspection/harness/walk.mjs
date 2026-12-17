@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
+import { watchLocalAssets, describeLocalAssets, localDevOrigins } from './localassets.mjs';
 import { sizeList, openContext, settle, snapshotAll, retryNav, buildTarget, HUMAN_CHECK, navDecision, scrollLikeAPerson, waitUntilLoaded } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
@@ -101,6 +102,8 @@ const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s,
 const dialogs = [], newPages = [], blockedNav = new Set();
 let toolStop = null, netStreak = 0;   // step where the tool's own rules or the network, not the app, stopped the run
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
+const browserCfg0 = adapter.browser?.localDevAssets ? { ...adapter.browser, localDevOrigins: localDevOrigins(adapter) } : adapter.browser;
+let assets = null;
 let browser, context, engine, page, visible = adapter.browser?.headless === false || !!process.env.SUI_FORCE_VISIBLE;
 async function start(cfg, url) {
   ({ browser, context, engine } = await openContext(size, zoom, cfg));
@@ -110,7 +113,7 @@ async function start(cfg, url) {
     const d = navDecision(allowed, q.url()); if (d.ok) return r.continue();
     blockedNav.add(d.blocked); r.abort();
   } catch { r.continue(); } });
-  page = await context.newPage(); watch(page);
+  page = await context.newPage(); watch(page); assets = watchLocalAssets(page);
   context.on('page', p => { if (p !== page) { watch(p); newPages.push(p); } });
   await page.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(e => { throw new Error(`could not open ${url}: ${String(e).split('\n')[0]}`); });
   await settle(page, { first: true });
@@ -122,9 +125,9 @@ async function showToPerson() {
   const pi2 = process.argv.indexOf('--profile'), saved = String((pi2 > -1 ? process.argv[pi2 + 1] : adapter.browser?.profile) || '').replace(/^~/, process.env.HOME);
   const dir = saved && fs.existsSync(saved) ? saved : path.join(SUI_HOME, 'profiles', 'runs', path.basename(out).replace(/[^a-z0-9]+/gi, '-'));
   await browser.close().catch(() => {});
-  visible = true; await start({ ...(adapter.browser || {}), profile: dir, headless: false }, url);
+  visible = true; await start({ ...(browserCfg0 || {}), profile: dir, headless: false }, url);
 }
-{ const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
+{ const pi = process.argv.indexOf('--profile'); await start(pi > -1 && browserCfg0 ? { ...browserCfg0, profile: process.argv[pi + 1], headless: adapter.browser.headless } : browserCfg0, startUrl); }
 
 let stepStart = Date.now();
 const log = [];
@@ -270,6 +273,8 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
 const finalSnap = await snapshotAll(page).catch(() => null);
+const localAssets = await assets?.summary(finalSnap?.text ?? '').catch(() => null);
+if (localAssets?.blocking) console.error('LOCAL ASSETS: ' + describeLocalAssets(localAssets, { localDevAssets: !!adapter.browser?.localDevAssets }));
 if (outcome !== 'success' && finalSnap && checkMet(task.success_check, page.url(), finalSnap.text)) outcome = outcome === 'false_finish' ? 'success_after_false_finish' : 'success';
 const finalText = await readFinalText(page, finalSnap);
 const finalUrl = page.url(); const dprNow = await retryNav(page, () => page.evaluate(() => devicePixelRatio)).catch(() => null);
@@ -279,6 +284,6 @@ const finalShot = await retryNav(page, () => page.screenshot({ path: path.join(o
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
 const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalShot, final_page_text: finalText, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
-  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString(), duration_ms: Date.now() - runStart };
+  provider, model: MODEL, exec_model: EXEC_MODEL, local_dev_assets: !!adapter.browser?.localDevAssets, ...(localAssets?.blocking ? { local_assets: localAssets } : {}), ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString(), duration_ms: Date.now() - runStart };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

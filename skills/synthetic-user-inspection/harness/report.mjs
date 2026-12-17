@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { findCommand, openInBrowser } from './env.mjs';
+import { describeLocalAssets } from './localassets.mjs';
 import { pickProvider, modelFor, ask } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, pageChecks, stepMark, flagBox, cropRect, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
@@ -439,6 +440,12 @@ const peopleTable = (() => { const ps = [...new Set(results.map(r => r.pid))], s
 // ---- how this was produced: models, window, profile, repeats, goal wording ----
 const uniq = a => [...new Set(a.filter(x => x != null && x !== ''))];
 const runJs = results.map(r => runJson(rid(r)));
+{
+  const laRuns = runJs.filter(j => j.local_assets?.blocking), laCells = grid.filter(c => c.localAssets?.blocking), on = !!adapter?.browser?.localDevAssets;
+  if (laRuns.length) problems.push(`${describeLocalAssets(laRuns[0].local_assets, { localDevAssets: on })} (Seen in ${laRuns.length} of ${runJs.length} walkthroughs.)`);
+  if (laCells.length) problems.push(`${describeLocalAssets(laCells[0].localAssets, { localDevAssets: on })} (Seen on ${laCells.length} screen and size combinations of the size check.)`);
+}
+const localDevNote = (adapter?.browser?.localDevAssets || test.local_dev_assets || runJs.some(j => j.local_dev_assets)) ? ` <b>This run allowed local-network access in the tool's own browser:</b> the page under test could request files from this machine, as a desktop Chrome does after a one-time permission. It describes a local development build, not production.` : '';
 const listOr = (a, none) => a.length ? a.map(esc).join(', ') : none;
 const profileName = adapter?.browser?.profile ? path.basename(String(adapter.browser.profile).replace(/[\\/]+$/, '')) : '';
 const usedProfile = !!adapter?.browser?.profile || runJs.some(j => /saved profile/i.test(j.browser_engine || ''));
@@ -512,7 +519,7 @@ const fileNote = () => { const n = images.size; return `<details><summary>This f
 const body = `<main>
 <header class="top"><p class="eyebrow">Hypotheses for a designer</p><h1>Synthetic user inspection</h1><div class="sub">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
 <div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by synthetic personas (a language model role-playing the personas described) and automatic checks. No real users were involved.</div>
-${identicalNote}${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.</div>
+${identicalNote}${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.${localDevNote}</div>
 <nav class="jump" aria-label="Sections">${nav.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')}</nav></header>
 ${outcomeHtml}
 ${signalsHtml}

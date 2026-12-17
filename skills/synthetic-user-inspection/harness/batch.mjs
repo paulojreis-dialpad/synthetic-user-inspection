@@ -25,6 +25,14 @@ if (profileSrc && adapterCfg.browser?.headless !== false && !process.env.SUI_NO_
   console.log(pf.line);
   if (pf.visible) { forceVisible = true; process.env.SUI_FORCE_VISIBLE = '1'; }
 }
+// Same-machine files: a page served from https that loads its bundles from http://localhost fails in a browser the tool starts, and every finding after that is about a broken page.
+if (!process.env.SUI_NO_PROBE && !process.argv.includes('--no-probe')) {
+  const { assetPreflight } = await import('./preflight.mjs'), { describeLocalAssets } = await import('./localassets.mjs');
+  const startUrl2 = (t.base || adapterCfg.start?.base || '') + (adapterCfg.start?.url || '/');
+  const as = await assetPreflight({ ...adapterCfg, browser: { ...(adapterCfg.browser || {}) } }, startUrl2).catch(() => null);
+  const msg = as && describeLocalAssets(as, { localDevAssets: !!adapterCfg.browser?.localDevAssets });
+  if (msg) { console.log('BLOCKED: ' + msg); if (!process.argv.includes('--allow-local-asset-failures')) { console.log('No walkthrough was run. Fix this and run again, or pass --allow-local-asset-failures to run anyway.'); process.exit(4); } console.log('Running anyway (--allow-local-asset-failures); the report will say so.'); }
+}
 // A saved browser profile can only be open once at a time, so each parallel worker gets its own copy of it (signed-in session included).
 if (profileSrc && !process.argv.includes('--concurrency')) conc = adapterCfg.browser?.headless !== false && !forceVisible ? 3 : 1;   // headless runs each get their own copy of the profile; a visible window can only be one at a time
 // adapter.reset: a command run before every walkthrough to put the app's data back to a known start (for tasks that change settings). Runs share the account, so they go one at a time.

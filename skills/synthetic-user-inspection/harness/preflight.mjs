@@ -5,6 +5,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { chromium } from 'playwright';
 import { SUI_HOME } from './env.mjs';
 import { HUMAN_CHECK } from './lib.mjs';
+import { watchLocalAssets, localDevOrigins, grantLocalDev } from './localassets.mjs';
 
 const HOUR = 3600e3, TTL_BLOCKED = 24 * HOUR, TTL_OK = 6 * HOUR;
 const cachePath = () => process.env.SUI_HEADLESS_CACHE || path.join(SUI_HOME, 'headless-cache.json');
@@ -49,4 +50,22 @@ export async function preflight(adapterCfg, startUrl, { fresh = false, probe = p
   return blocked
     ? { visible: true, cached: false, line: `NOTICE: ${host} blocked a headless browser (it asked for a human check, even with the saved profile), so this batch uses visible windows, one at a time. A window will open and may open and close during the run and can take focus.` }
     : { visible: false, cached: false, line: `Headless check: ${host} loaded without a human check.` };
+}
+
+// Before any walkthrough: does the start page load what it needs from this machine? Loads it once, headless, with a copy of the saved profile when there is one.
+// Returns the summary from localassets.mjs (blocking: true when same-machine files failed or the page says its dev server is missing).
+export async function assetPreflight(adapter, startUrl, { waitMs = 4000 } = {}) {
+  const cfg = adapter.browser || {}, src = String(cfg.profile || '').replace(/^~/, process.env.HOME);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-assets-'));
+  try {
+    if (src && fs.existsSync(src)) fs.cpSync(src, tmp, { recursive: true, filter: f => !/(^|\/)(Singleton\w*|lockfile|Cache|Code Cache|GPUCache|Service Worker)$/.test(f) });
+    const ctx = await chromium.launchPersistentContext(tmp, { ...(cfg.channel ? { channel: cfg.channel } : {}), headless: true, locale: 'en-GB', viewport: { width: 1366, height: 640 } });
+    try {
+      if (cfg.localDevAssets) await grantLocalDev(ctx, localDevOrigins(adapter));
+      const page = await ctx.newPage(), watch = watchLocalAssets(page);
+      await page.goto(startUrl, { waitUntil: 'load', timeout: 25000 }).catch(() => null);
+      await page.waitForTimeout(waitMs);
+      return await watch.summary();
+    } finally { await ctx.close().catch(() => {}); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
