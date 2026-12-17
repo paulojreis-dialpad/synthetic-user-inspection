@@ -304,6 +304,7 @@ export function pageSnapshot(opts = {}) {
       value: (el.value ?? '').toString().slice(0, 60), state: stateOf(el),
       box: { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) },
       inView: inView && r.top + oy >= 0 && r.left + ox >= 0 && r.bottom + oy <= MVH && r.right + ox <= MVW, covered,
+      autocomplete: el.getAttribute('autocomplete') || '', idAttr: el.id || '', nameAttr: el.getAttribute('name') || '',
       belowFold: r.top + oy >= MVH, offRight: r.right + ox > MVW + 1,
       primary: /(^|\s)(primary|d-btn--primary)(\s|$)/.test(el.className || '') || el.getAttribute('type') === 'submit',
       clipped: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible',

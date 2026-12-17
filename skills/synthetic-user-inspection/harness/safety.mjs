@@ -22,6 +22,8 @@ export function classifyWall(page = {}, ctx = {}) {
   if (ctx.redirectedTo && (IDP_HOST.test(hostOf(ctx.redirectedTo)) || LOGIN_PATH.test(pathOf(ctx.redirectedTo)))) return { wall: true, kind: 'redirect', reason: `the app redirected to a sign-in page (${hostOf(ctx.redirectedTo)}${pathOf(ctx.redirectedTo).split('?')[0]})` };
   if (page.hasPassword) return { wall: true, kind: 'password-field', reason: 'the page has a password field' };
   if (idp && (inputs || loginUrl || words)) return { wall: true, kind: 'identity-provider', reason: `the page belongs to an identity provider (${host})` };
+  if (off && loginUrl) return { wall: true, kind: 'off-origin-login', reason: `the app sent the browser to another site's sign-in address (${host}${pathOf(url).split('?')[0]})` };
+  if (inputs && SIGN_IN_WORDS.test(`${page.title || ''} ${String(page.text || '').slice(0, 200)}`)) return { wall: true, kind: 'sign-in-form', reason: 'the page asks for a username or email and says it is a sign-in page' };
   if (off && inputs) return { wall: true, kind: 'off-origin-login', reason: `the app sent the browser to another site (${host}) that asks for a username or email` };
   if (loginUrl && inputs) return { wall: true, kind: 'login-url', reason: 'the address is a sign-in page and it asks for a username or email' };
   return { wall: false, kind: null, reason: null };

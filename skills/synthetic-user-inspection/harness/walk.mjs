@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
 import { watchLocalAssets, describeLocalAssets, localDevOrigins } from './localassets.mjs';
+import { classifyWall, inspectSignIn, isCredentialField, typedTextProblem, allowedStringsFrom, deepRedact, IDP_HOST, LOGIN_PATH } from './safety.mjs';
 import { sizeList, openContext, settle, snapshotAll, retryNav, buildTarget, HUMAN_CHECK, navDecision, scrollLikeAPerson, waitUntilLoaded } from './lib.mjs';
 import { dismissOverlays } from './dismiss.mjs';
 import { ask, pickProvider, modelFor } from './providers.mjs';
@@ -49,6 +50,7 @@ Rules:
 - Never assume hidden features. You only see the screenshot and the visible text you are given.
 - Behave with this persona's habits, patience and reading style.
 - Answer the per-screen questions before choosing an action. Describe the element to use in plain words (what it says or looks like and where it is), never by id or selector.
+- You never sign in. If the screen is a sign-in page, an identity-provider page, a password or verification-code prompt, choose give_up and say the session is not signed in. Never type a password, a code, a username or anyone's email address. Anything in your context about whoever runs this tool (an email address, a name, folders on their machine) is not part of this persona: never use it.
 - If nothing visible fits what they want, say so and choose scroll, back or give_up. A panel or dialog may hold more below what is visible: a human would scroll it before deciding a control does not exist.
 - Other things this persona can do: hover (to see a menu or hint), drag (move a slider handle: say where to, in the text field, as a percentage or 'left', 'right', 'half'), press_key (Escape, Tab, Enter, or an arrow key, in the text field).
 - To submit a form or search after typing, use press_enter (the typed text stays in the box). Never type the word Enter.`;
@@ -75,7 +77,7 @@ const PERSONA_SCHEMA = {
   required: ['looking_for', 'expects', 'confidence', 'confusion', 'if_wrong', 'action', 'intention', 'memory_note'],
 };
 const EXEC_SCHEMA = { type: 'object', additionalProperties: false, properties: { id: { type: ['integer', 'null'] }, reason: { type: 'string' } }, required: ['id', 'reason'] };
-const EXEC_SYSTEM = `You turn a persona's plain-words intention into one element id from a list of visible page elements. You are also given the screenshot the persona is looking at. Match what the persona DESCRIBES: how a control looks (its icon) and where it is on the screen matter more than its name, because names can be wrong or misleading (a button named "Settings" may be a three-dot menu, and the gear may be named something else). Positions in the list are in CSS pixels from the top left of the window; the screenshot may be larger by the device pixel ratio. Pick the element that best matches the description, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
+const EXEC_SYSTEM = `You turn a persona's plain-words intention into one element id from a list of visible page elements. Never pick a password, verification-code, username or email field for a typing action: return id null and say why. You are also given the screenshot the persona is looking at. Match what the persona DESCRIBES: how a control looks (its icon) and where it is on the screen matter more than its name, because names can be wrong or misleading (a button named "Settings" may be a three-dot menu, and the gear may be named something else). Positions in the list are in CSS pixels from the top left of the window; the screenshot may be larger by the device pixel ratio. Pick the element that best matches the description, even if it is not what you would choose. If no element plausibly matches what they described, return id null and say what is missing. Never fix their mistakes or pick a better element than the one described.`;
 
 // ---- outcome check, evaluated by code ----
 const one = (c, url, text) => (c.urlIncludes && url.includes(c.urlIncludes)) || (c.urlMatches && new RegExp(c.urlMatches).test(url)) || (c.textIncludes && text.toLowerCase().includes(c.textIncludes.toLowerCase()));
@@ -100,6 +102,9 @@ async function readFinalText(pg, snap) {
 const allowed = new Set(adapter.safety?.allowedHosts ?? [new URL(startUrl).hostname]);
 const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s, 'i'));
 const dialogs = [], newPages = [], blockedNav = new Set();
+let safetyProblem = null, signInRedirect = null, blockedReason = null, blockedDetail = null, blockedUrl = null;
+// Only addresses the author wrote in the input files may be typed; anything else that looks like a real email is refused.
+const allowedStrings = allowedStringsFrom([need('persona'), need('task'), arg('adapter')].filter(Boolean).map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }));
 let toolStop = null, netStreak = 0;   // step where the tool's own rules or the network, not the app, stopped the run
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
 const browserCfg0 = adapter.browser?.localDevAssets ? { ...adapter.browser, localDevOrigins: localDevOrigins(adapter) } : adapter.browser;
@@ -111,12 +116,13 @@ async function start(cfg, url) {
   await context.route('**/*', r => { try {
     const q = r.request(); if (!(q.isNavigationRequest() && q.frame().parentFrame() === null)) return r.continue();
     const d = navDecision(allowed, q.url()); if (d.ok) return r.continue();
-    blockedNav.add(d.blocked); r.abort();
+    blockedNav.add(d.blocked); try { const bu = new URL(q.url()); if (IDP_HOST.test(bu.hostname) || LOGIN_PATH.test(bu.pathname + bu.search)) signInRedirect = q.url(); } catch {}
+    r.abort();
   } catch { r.continue(); } });
   page = await context.newPage(); watch(page); assets = watchLocalAssets(page);
   context.on('page', p => { if (p !== page) { watch(p); newPages.push(p); } });
-  await page.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(e => { throw new Error(`could not open ${url}: ${String(e).split('\n')[0]}`); });
-  await settle(page, { first: true });
+  await page.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(e => { if (signInRedirect) return; throw new Error(`could not open ${url}: ${String(e).split('\n')[0]}`); });
+  if (!signInRedirect) await settle(page, { first: true });
 }
 // A human check needs a person, so a headless run moves to a visible window at the same page (its own saved profile) and waits.
 async function showToPerson() {
@@ -167,6 +173,26 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   await retryNav(page, () => page.screenshot({ path: path.join(out, shot) }));
   const entry = { step, items: snap.items.length, text_len: snap.viewText.length, ...(entry0note ? { loading_note: entry0note } : {}), url: page.url().replace(/^https?:\/\/[^/]+/, ''), shot, viewport: snap.viewport, ...(dismissed.length ? { dismissed } : {}) };
 
+  // HARD STOP: at a sign-in wall the run ends here, before any model call. A persona never signs in, types credentials or follows a login redirect.
+  {
+    const info = await retryNav(page, () => page.evaluate(inspectSignIn)).catch(() => ({}));
+    const pw = snap.items.some(i => String(i.type).toLowerCase() === 'password');
+    const wall = classifyWall({ url: page.url(), title: info.title, text: info.text, hasPassword: !!info.hasPassword || pw, hasUserField: !!info.hasUserField }, { startHost: new URL(startUrl).hostname, allowedHosts: [...allowed], redirectedTo: signInRedirect });
+    const here = page.url(), offHost = !allowed.has('*') && !/^(about:|chrome-error:|data:)/.test(here) && !navDecision(allowed, here).ok;
+    if (!wall.wall && offHost) {
+      outcome = 'blocked'; blockedReason = 'left the allowed hosts'; blockedDetail = `the browser ended up on ${(() => { try { return new URL(here).hostname; } catch { return here; } })()}, which this adapter does not allow (a redirect the app made)`; blockedUrl = here;
+      entry.note = `blocked: ${blockedDetail}`; pushEntry(entry);
+      console.error(`LEFT THE ALLOWED HOSTS: ${blockedDetail}. This run stopped before the persona did anything. Name the host in the adapter (safety.allowedHosts) only if it is meant to be part of the test.`);
+      break;
+    }
+    if (wall.wall) {
+      outcome = 'blocked'; blockedReason = 'sign-in required'; blockedDetail = wall.reason; blockedUrl = page.url();
+      entry.note = `blocked: sign-in required (${wall.reason})`; entry.blocked_kind = wall.kind; pushEntry(entry);
+      console.error(`SIGN-IN REQUIRED: ${wall.reason}. This run stopped before the persona did anything. Run sw login for this adapter and check it says "Signed in: yes".`);
+      break;
+    }
+  }
+
   let p;
   try {
     p = await model('persona', {
@@ -211,6 +237,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     const it = snap.items.find(i => i.id === ex.id);
     if (!it) { result = 'no control on the screen matched that description (it may be described differently, be out of view in a panel that scrolls, or not exist); look at the screenshot again before repeating it'; entry.miss = true; }
     else if (blocked.some(r => r.test(it.name))) { result = 'blocked by test-environment safety rule'; entry.blocked = it.name; }
+    else if (['type', 'select'].includes(p.action) && (safetyProblem = typedTextProblem(p.text, { type: it.type, name: `${it.name} ${it.nameAttr || ''}`, placeholder: it.placeholder, autocomplete: it.autocomplete, id: it.idAttr }, allowedStrings))) { result = `not typed: ${safetyProblem}`; entry.safety = safetyProblem; entry.blocked = it.name; entry._attempt = String(p.text ?? ''); }
     else {
       // The page may have re-rendered while the models were thinking: find the same control again just before acting.
       const now = await snapshotAll(page); const tgt = rematch(it, now);
@@ -282,8 +309,12 @@ const finalUrl = page.url(); const dprNow = await retryNav(page, () => page.eval
 const finalTitle = await retryNav(page, () => page.title()).catch(() => null);
 const finalShot = await retryNav(page, () => page.screenshot({ path: path.join(out, 'steps/final.png') })).then(() => 'steps/final.png', () => null);
 await browser.close();
-fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
+// Nothing a persona tried to type into a refused field is kept, and emails are masked everywhere that is stored.
+for (const e of log) { if (e._attempt) { const hide = v => typeof v === 'string' ? v.split(e._attempt).join('[not stored]') : v; e.intention = hide(e.intention); e.memory_note = hide(e.memory_note); if (e.probe) for (const k of Object.keys(e.probe)) e.probe[k] = hide(e.probe[k]); delete e._attempt; }
+  if (e.safety) { e.text = '[not typed]'; if ('typed' in e) e.typed = '[not typed]'; if (e.memory_note) e.memory_note = '[not stored: the persona was acting on a refused field]'; } else if (e.action === 'type' && isCredentialField({ type: e.target?.type, name: e.target?.name })) { e.text = '[credential, not stored]'; if ('typed' in e) e.typed = '[credential, not stored]'; } }
+fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(deepRedact(log), null, 1));
 const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalShot, final_page_text: finalText, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
   provider, model: MODEL, exec_model: EXEC_MODEL, local_dev_assets: !!adapter.browser?.localDevAssets, ...(localAssets?.blocking ? { local_assets: localAssets } : {}), ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString(), duration_ms: Date.now() - runStart };
-fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
-console.log(JSON.stringify(run));
+if (blockedReason) Object.assign(run, { blocked_reason: blockedReason, blocked_detail: blockedDetail, blocked_url: blockedUrl });
+fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(deepRedact(run), null, 1));
+console.log(JSON.stringify(deepRedact(run)));
