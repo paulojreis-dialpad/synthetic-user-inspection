@@ -418,6 +418,8 @@ const goalLine = !goal ? 'No goal text was found in this folder.' : !answerGroup
   ? `The goal shares these words with the ${judged && groups.some(g => g.met === 'yes') ? 'answer page' : 'end page'}${answerGroups.length > 1 ? 's' : ''}: ${esc(overlap.join(', '))}. A goal that echoes the page's own titles and headings makes the page easier to find, so a smooth run says less. <span class="dim">(Plain word overlap, no model; headings are read from the saved page text, so a menu item can slip in.)</span>`
   : 'The goal shares no words with the titles or headings of the end pages (plain word overlap, no model).';
 const rep_ = test.runs || Math.max(0, ...results.map(r => r.r || 0));
+const checkedCounts = issues.filter(i => i.count_check && i.count_check.independent != null), differCounts = checkedCounts.filter(i => !i.count_check.ok);
+const crossCheckLine = `Counts cross-checked against the run steps: ${checkedCounts.length} issue${checkedCounts.length === 1 ? '' : 's'} checked, ${differCounts.length} differ${differCounts.length ? ` (${differCounts.map(i => `“${esc(trunc(i.title, 60))}”: ${i.counts?.runs ?? 0} reported, ${i.count_check.independent} found`).join('; ')})` : ''}.`;
 const howHtml = `<ul class="how">
 <li><b>Synthetic persona</b> (decides what to do): model ${listOr(uniq(runJs.map(j => j.model)), 'not recorded')}${uniq(runJs.map(j => j.provider)).length ? ` via ${listOr(uniq(runJs.map(j => j.provider)), '')}` : ''}.</li>
 <li><b>Control picking</b> (turns “click the blue link” into a click on a control): model ${listOr(uniq(runJs.map(j => j.exec_model)), 'not recorded')}. A smaller model than the persona's, so a failed click may be its mistake and not the site's.</li>
@@ -426,7 +428,8 @@ const howHtml = `<ul class="how">
 <li><b>Browser</b>: ${(() => { const h = uniq(runJs.map(j => j.headless)); return h.length === 0 ? 'not recorded' : h.length > 1 ? 'some runs in a visible window, some headless' : h[0] ? 'headless (no visible window)' : 'a visible window'; })()}${runJs.find(j => j.browser_engine)?.browser_engine ? `; engine ${esc(runJs.find(j => j.browser_engine).browser_engine)}` : ''}.</li>
 <li><b>Saved browser profile</b>: ${usedProfile ? `yes${profileName ? ` (${esc(profileName)})` : ''}. The site may have treated the persona as a returning visitor, with whatever sign-in, cookies or settings that profile holds.` : 'no; each run started from a fresh browser.'}</li>
 <li><b>Repeats</b>: ${rep_ ? `${rep_} per persona and size` : 'not recorded'}; ${results.length} run${results.length === 1 ? '' : 's'} in all.${pinfo.sameRole ? ` ${esc(samenessNote(pinfo, results.length))}` : ''}</li>
-<li><b>Goal wording</b>: ${goalLine}</li></ul>`;
+<li><b>Goal wording</b>: ${goalLine}</li>
+<li>${crossCheckLine}</li></ul>`;
 
 // Lint: a screenshot that is almost blank (a loading splash, an empty page) is flagged, whatever picked it.
 const thin = rel => { try { const b = fs.readFileSync(path.join(runDir, rel)); const w = b.readUInt32BE(16), h = b.readUInt32BE(20); return b.length / (w * h) < 0.012; } catch { return false; } };

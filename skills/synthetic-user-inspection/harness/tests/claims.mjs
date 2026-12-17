@@ -62,7 +62,7 @@ export default async function ({ check, here, tmp, fs, path }) {
   const merged = { issues: [
     issue('doubt at the plans suggestion', [T('pA__laptop__r1', 3).id, T('pA__laptop__r2', 3).id, T('pA__laptop__r2', 4).id, T('pB__phone__r1', 4).id], { evidence_terms: ['Offers & Plans'], evidence_kind: 'doubt' }),
     issue('quick answer wording', [C('Quick answer').id, T('pB__phone__r1', 3).id], { evidence_terms: ['quick answer', 'the steps'] }),
-    issue('needed a scroll', [T('pB__phone__r1', 3).id], { evidence_terms: ['scroll'] }),
+    issue('needed a scroll', [T('pB__phone__r1', 3).id], { evidence_terms: ['scroll', 'a list on the page'] }),
     issue('click timed out', [T('pA__laptop__r2', 3).id], { evidence_terms: ['could not click'], tool_limit_suspected: true }),
     issue('pricing wording', [C('Per seat').id], { evidence_terms: ['quick answer'] }),
     issue('copy about a page nobody saw', [C('Per seat').id], { evidence_terms: ['zzz not said by anyone'] }),
@@ -104,7 +104,7 @@ export default async function ({ check, here, tmp, fs, path }) {
   // ---- sections ----
   check('claims: a doubt issue that mixes tool and non-tool evidence stays a task issue and is ranked', A.section === 'task' && A.band != null && by('copy about the home page').section === 'task');
   check('claims: a wording finding about a page a counted run visited is a task issue (query and hash ignored)', B.section === 'task' && C('Quick answer').url === '/shop/search?q=plan#top');
-  check('claims: a wording finding about a page no counted run visited, or with 0 runs, is "wording_other"', by('pricing wording').section === 'wording_other' && by('pricing wording').counts.runs === 2 && none.section === 'wording_other' && none.band === null && none.rank === null);
+  check('claims: a wording finding about a page no counted run visited, or with 0 runs, is "wording_other"', by('pricing wording').section === 'wording_other' && by('pricing wording').counts.runs === 1 && none.section === 'wording_other' && none.band === null && none.rank === null);
   check('claims: the start page counts as visited by every run', by('copy about the start page').section === 'task');
   check('claims: a size-check-only issue is a page check, even with terms', by('flag').section === 'page' && by('flag').counts.runs === 0);
   check('claims: sections come in order task, tool, wording_other, page', same(out.map(i => i.section), [...out.map(i => i.section)].sort((a, b) => is.SECTIONS.indexOf(a) - is.SECTIONS.indexOf(b))) && same(is.SECTIONS, ['task', 'tool', 'wording_other', 'page']));
