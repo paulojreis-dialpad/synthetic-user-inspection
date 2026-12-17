@@ -120,8 +120,8 @@ export default async function ({ check, run, here, fs, path }) {
       const askFn = async o => ({ data: { findings: /home/.test(o.images[0]) ? [{ text: 'continue', where: 'footer', type: 'vague-button', why: 'w', question_for_people: 'q' }, { text: 'Frequent flyer number', where: 'form', type: 'jargon', why: 'w', question_for_people: 'q' }] : [{ text: 'Continue', where: 'x', type: 'other', why: 'w', question_for_people: 'q' }] } });
       const found = await copyReview(rd, { provider: 'x', model: 'x', askFn });
       const saved = JSON.parse(fs.readFileSync(path.join(rd, 'copy.json'), 'utf8'));
-      check('copyReview adds a box where the quote is found', found.length === 3 && saved[0].box && saved[0].box.x === 300 && saved[0].box.y === 400);
-      check('copyReview leaves the box out when the quote is not found, or the cell has no text lines', !('box' in saved[1]) && !('box' in saved[2]));
+      check('copyReview adds a box where the quote is found', found.length === 2 && saved.findings[0].box && saved.findings[0].box.x === 300 && saved.findings[0].box.y === 400);
+      check('copyReview drops a quote that is on no screen (and lists it) and moves one cited on a screen without it', saved.dropped.length === 1 && saved.dropped[0].text === 'Frequent flyer number' && saved.findings[1].screen === 'home' && saved.findings[1].moved_from === 'old' && !!saved.findings[1].box);
     }
   } finally {
     await browser?.close().catch(() => {}); srv.kill(); fs.rmSync(work, { recursive: true, force: true });

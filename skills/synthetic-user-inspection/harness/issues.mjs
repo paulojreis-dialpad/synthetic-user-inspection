@@ -1,13 +1,16 @@
 // Turns what a test run found into a short, ordered list of issues.
 // collect(): candidate findings from the size check, the walkthroughs and the copy review (code only).
 // review():  one model call merges duplicates and drops what the screenshots and logs don't support.
-// order():   sorts into sections (task issues, probably the tool, page checks), then, inside the task section only, by the stated rule:
+// order():   recounts every issue from the runs' own steps (see applyEvidence), sorts into sections (task issues, other wording findings, probably the tool, page checks),
+//            then, inside the task section only, by the stated rule:
 //            persona did not complete the task, then repeated across personas, runs or sizes, then confusion, then cosmetic.
 // pageChecks(): the size-check-only issues, regrouped into one entry per check kind.
 // Also the small geometry helpers the report uses to point at a control (clampBox, cropRect, scaleBox).
 import fs from 'node:fs';
 import path from 'node:path';
+import YAML from 'yaml';
 import { ask, modelFor } from './providers.mjs';
+import { readCopy } from './copy-review.mjs';
 
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 
@@ -47,13 +50,53 @@ export function cropRect(box, frame, { pad = 0.25, minW = 320, minH = 200 } = {}
 export function scaleBox(box, vp, imgW) { const k = imgW / vp.w; return { x: Math.round(box.x * k), y: Math.round(box.y * k), w: Math.round(box.w * k), h: Math.round(box.h * k) }; }
 
 // What the persona did to a control, in the words used on the screenshot's tag.
-const FAILED = /could not|timed? ?out|timeout|no control|no longer on the page|blocked/i;
+// what a step's result says when the action itself did not work (a click that timed out, no matching control, a blocked page)
+export const FAILED = /could not|timed? ?out|timeout|no control|nothing (?:visible )?matched|no longer on the page|blocked/i;
 export function stepMark(s, vp) {
   const t = s?.target; if (!t?.box) return { marks: [], offscreen: false };
   const box = clampBox(t.box, vp || s.viewport); const name = String(t.name || t.tag || 'control').replace(/\s+/g, ' ').trim();
   const verb = s.action === 'type' ? 'Typed in' : s.action === 'hover' ? 'Hovered over' : s.action === 'select' ? 'Chose from' : s.action === 'drag' ? 'Dragged' : FAILED.test(s.result || '') ? 'Tried to click' : 'Clicked';
   return box ? { marks: [{ box, label: `${verb}: ${name.length > 60 ? name.slice(0, 60).replace(/\s+\S*$/, '') + '…' : name}` }], offscreen: false } : { marks: [], offscreen: true };
 }
+
+// ---- What a run's own steps say (all counting is done from these, never from what a model wrote) ----
+// Lowercase words only, padded with spaces, so that a term can be looked up as the start of a word ("scroll" finds "scrolled", not "unscrolled").
+const squash = t => ' ' + String(t ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+const GENERIC = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'page', 'click', 'clicked', 'step', 'task', 'persona', 'synthetic', 'user', 'users', 'run', 'runs']);
+// The 2 to 6 terms an issue needs: lowercase, trimmed, no duplicates, nothing too short or too generic to mean anything.
+export function cleanTerms(list) {
+  const seen = new Set(), out = [];
+  for (const t of Array.isArray(list) ? list : []) {
+    const shown = String(t ?? '').toLowerCase().replace(/\s+/g, ' ').trim(), n = squash(shown).trim();
+    if (n.length < 3 || GENERIC.has(n) || seen.has(n)) continue;
+    seen.add(n); out.push(shown); if (out.length === 6) break;
+  }
+  return out;
+}
+// What a step says about what the persona looked for, expected, meant to do and got.
+// The tool's own advice after a miss ("... be out of view in a panel that scrolls ...") is not something the persona or the page said, so it is left out.
+export const stepText = s => squash([s?.probe?.looking_for, s?.probe?.expects, s?.intention, /^(no control|nothing visible)/i.test(s?.result || '') ? String(s.result).replace(/\(.*$/s, '') : s?.result, s?.note].filter(Boolean).join(' . '));
+// A step where the persona doubted (rated itself unsure) or the action failed: what a stumble finding is made of.
+export const isDoubt = s => !!s && (s.probe?.confusion === 'slight' || s.probe?.confusion === 'very' || (s.probe?.confidence && s.probe.confidence <= 2) || failedStep(s));
+const hasTerm = (hay, terms) => terms.some(t => hay.includes(' ' + squash(t).trim()));
+// A candidate's text without the bracketed notes and the "Step N on url:" lead-in that the code adds.
+const candText = c => squash(String(c?.text || '').replace(/\[[^\]]*\]/g, ' ').replace(/^Step \d+ on \S+?:\s/, ''));
+// Did the action itself not work (a click that timed out, no matching control)?
+const failedStep = s => !!s && (!!s.miss || FAILED.test(s.result || ''));
+// A step the tool may have spoiled: it failed, the one before it failed (a doubt right after a timed-out click is not a doubt about the app), or the tool had stopped the run.
+export const toolAffected = (steps, idx, stop = null) => { const s = steps[idx]; return failedStep(s) || (idx > 0 && failedStep(steps[idx - 1])) || (stop !== null && stop !== undefined && s?.step >= stop); };
+// A key for what happened at one step: <action>:<target name>:<what the result says, without the target>. Two runs with the same key hit the same thing.
+export function causeKey(s) {
+  if (!s) return null;
+  const t = s.target, name = typeof t === 'string' ? t : t?.name || t?.tag || '';
+  const res = String(s.result || ''), err = (res.match(/\b(\w*Error)\b/) || [])[1];
+  const head = squash(res.replace(/"[^"]*"/g, ' ').replace(/\(.*$/s, ' ')).trim();
+  const target = squash(name).trim().slice(0, 60).trim();
+  // a step with no target and nothing in its result (a "done") says nothing about a cause
+  return target || head ? `${s.action || ''}:${target}:${head}${err ? ' ' + err.toLowerCase() : ''}` : null;
+}
+// A page's address without host, query and hash, so that a search results page is the same page whatever was searched for.
+export const urlKey = u => { try { const p = new URL(String(u ?? ''), 'https://x.invalid').pathname.replace(/\/+$/, ''); return p || '/'; } catch { return null; } };
 
 export function collect(runDir) {
   const out = []; let n = 0;
@@ -78,44 +121,52 @@ export function collect(runDir) {
   }
   // walkthroughs
   const results = readJson(path.join(runDir, 'results.json'), []);
+  const ctx = { runs: [], startUrl: null };
+  try { ctx.startUrl = YAML.parse(fs.readFileSync(path.join(runDir, 'inputs/task.yaml'), 'utf8'))?.task?.start?.url || null; } catch {}
   let w = 0;
   for (const r of results) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
-    const stop = readJson(path.join(d, 'run.json'), {}).tool_stop_step ?? null;   // from this step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
+    const rj = readJson(path.join(d, 'run.json'), {});
+    // from the stop step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
+    const stop = rj.tool_stop_step ?? null;
+    ctx.runs.push({ id, pid: r.pid, size: r.size, outcome: r.outcome, steps, stop, finalUrl: rj.final_url || r.final_url || null });
     const shotOf = s => s?.shot ? `runs/${id}/${s.shot}` : null;
-    const route = steps.slice(0, 2).map(x => (x.result || x.action || '').replace(/ \(.*$/, '')).join(' > ');   // how the run began: runs that begin the same way and fail the same way share one cause
-    const rj = readJson(path.join(d, 'run.json'), {}); const misses = steps.filter(x => x.miss).length;
+    const misses = steps.filter(x => x.miss).length;
     if (['gave_up', 'false_finish', 'budget'].includes(r.outcome) && stop === null) {
       const last = steps[steps.length - 1] || {}, probe = last.probe || {};
-      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, step: last.step, size: r.size, sizes: [r.size], route, maybeTool: misses > 0, ...stepMark(last), text: `The run ${r.outcome === 'gave_up' ? (rj.gave_up_by === 'patience' ? 'stopped after repeated steps with no visible change (its patience limit)' : rj.gave_up_by === 'no-match' ? 'stopped after four descriptions in a row matched no control (possibly a limit of the tool)' : 'gave up') : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}${misses ? ` [${misses} step(s) in this run found no matching control, which can be a limit of the tool and not of the app]` : ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
+      out.push({ id: 'W' + (++w), source: 'walkthrough', kind: 'task-not-completed', run: id, step: last.step, size: r.size, sizes: [r.size], maybeTool: misses > 0, ...stepMark(last), text: `The run ${r.outcome === 'gave_up' ? (rj.gave_up_by === 'patience' ? 'stopped after repeated steps with no visible change (its patience limit)' : rj.gave_up_by === 'no-match' ? 'stopped after four descriptions in a row matched no control (possibly a limit of the tool)' : 'gave up') : r.outcome === 'budget' ? 'ran out of steps' : 'ended early believing it was done'} after ${steps.length} steps. Last wanted: ${probe.looking_for || last.intention || 'unknown'}. ${last.note || ''}${misses ? ` [${misses} step(s) in this run found no matching control, which can be a limit of the tool and not of the app]` : ''}`.trim(), shot: shotOf(last), viewport: last.viewport, runs: [id] });
     }
-    for (const s of steps) {
-      if (stop !== null && s.step >= stop) continue;
+    steps.forEach((s, idx) => {
+      if (stop !== null && s.step >= stop) return;
       const p = s.probe || {}, res = s.result || '';
-      if (s.disabled || s.loading_note) continue;   // a loading screen says nothing about the app   // a greyed-out control is the app saying 'not yet', not a stumble
+      // a loading screen says nothing about the app; a greyed-out control is the app saying 'not yet', not a stumble
+      if (s.disabled || s.loading_note) return;
       if (p.confusion === 'slight' || p.confusion === 'very' || (p.confidence && p.confidence <= 2) || /nothing visible matched|no control on the screen matched|could not|no longer on the page|blocked/i.test(res))
-        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}. [This run ${r.outcome === 'finished' || r.outcome === 'success' ? 'went on to finish the task, so the synthetic persona did find what it was after' : r.outcome === 'gave_up' ? 'later gave up' : r.outcome}.]`, shot: shotOf(s), viewport: s.viewport, runs: [id], route, maybeTool: !!s.miss || /could not/.test(res), ...stepMark(s) });
-    }
+        out.push({ id: 'T' + (++w), source: 'walkthrough', kind: 'stumble', run: id, step: s.step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${s.step} on ${s.url}: looking for "${p.looking_for}"; expected "${p.expects}"; confusion ${p.confusion}, confidence ${p.confidence}/5; result: ${res || s.note || ''}. [This run ${r.outcome === 'finished' || r.outcome === 'success' ? 'went on to finish the task, so the synthetic persona did find what it was after' : r.outcome === 'gave_up' ? 'later gave up' : r.outcome}.]`, shot: shotOf(s), viewport: s.viewport, runs: [id], maybeTool: toolAffected(steps, idx, stop), ...stepMark(s) });
+    });
   }
   // copy review
-  const copy = readJson(path.join(runDir, 'copy.json'), []);
+  const copy = readCopy(runDir).findings;
   copy.forEach((c, i) => {
     const cell = grid.find(g => 'sweep/' + g.shot === c.shot) || grid.find(g => g.screen === c.screen && g.size === c.size);
     const box = clampBox(c.box, cell?.viewport), quote = String(c.text || '').replace(/\s+/g, ' ').trim();
-    out.push({ id: 'C' + (i + 1), source: 'copy review', kind: c.type, screen: c.screen, sizes: [c.size], size: c.size, text: `"${c.text}" (${c.type}): ${c.why}`, question: c.question_for_people, shot: c.shot, viewport: cell?.viewport, box, marks: box ? [{ box, label: `“${quote.length > 60 ? quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : quote}”` }] : [], offscreen: !!c.box && !box, runs: [] });
+    out.push({ id: 'C' + (i + 1), source: 'copy review', kind: c.type, screen: c.screen, url: cell?.url, sizes: [c.size], size: c.size, text: `"${c.text}" (${c.type}): ${c.why}`, question: c.question_for_people, shot: c.shot, viewport: cell?.viewport, box, marks: box ? [{ box, label: `“${quote.length > 60 ? quote.slice(0, 60).replace(/\s+\S*$/, '') + '…' : quote}”` }] : [], offscreen: !!c.box && !box, runs: [] });
   });
   // Keep every finding about a run that did not finish and every size-check finding; limit the small stumbles per run, not overall.
   const keep = []; const perRun = new Map();
   for (const c of out) { if (c.kind !== 'stumble') { keep.push(c); continue; } const k = (perRun.get(c.run) || 0) + 1; perRun.set(c.run, k); if (k <= 5) keep.push(c); }
   keep.cut = out.length - keep.length;
+  // every candidate can reach the runs' own steps (not saved anywhere, not shown): the recount needs them even for runs that made no candidate
+  for (const c of keep) Object.defineProperty(c, 'ctx', { value: ctx, enumerable: false });
+  keep.ctx = ctx;
   return keep;
 }
 
 const REVIEW_SCHEMA = { type: 'object', additionalProperties: false, properties: {
   issues: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
     title: { type: 'string' }, what: { type: 'string' }, why: { type: 'string' }, question_for_people: { type: 'string' },
-    problem: { enum: ['stops_task', 'confusion', 'cosmetic'] }, theme: { enum: ['wayfinding', 'wording', 'layout', 'accessibility', 'visual', 'other'] }, alternative_explanations: { type: 'array', items: { type: 'string' } }, tool_limit_suspected: { type: 'boolean' }, evidence: { type: 'array', items: { type: 'string' } }, screenshot_from: { type: 'string' } },
-    required: ['title', 'what', 'why', 'question_for_people', 'problem', 'theme', 'alternative_explanations', 'tool_limit_suspected', 'evidence', 'screenshot_from'] } },
+    problem: { enum: ['stops_task', 'confusion', 'cosmetic'] }, theme: { enum: ['wayfinding', 'wording', 'layout', 'accessibility', 'visual', 'other'] }, alternative_explanations: { type: 'array', items: { type: 'string' } }, tool_limit_suspected: { type: 'boolean' }, evidence: { type: 'array', items: { type: 'string' } }, evidence_terms: { type: 'array', items: { type: 'string' }, description: '2 to 6 lowercase words or short phrases the claim needs' }, evidence_kind: { enum: ['doubt', 'seen'] }, screenshot_from: { type: 'string' } },
+    required: ['title', 'what', 'why', 'question_for_people', 'problem', 'theme', 'alternative_explanations', 'tool_limit_suspected', 'evidence', 'evidence_terms', 'evidence_kind', 'screenshot_from'] } },
   dropped: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, reason: { type: 'string' } }, required: ['id', 'reason'] } } },
   required: ['issues', 'dropped'] };
 
@@ -126,35 +177,107 @@ export async function review(runDir, candidates, { provider, model }) {
   const r = await ask({ provider, model, cwd: runDir, schema: REVIEW_SCHEMA, images: imgs,
     system: `You tidy the findings of an automated inspection of a web app into a short issue list for a designer. The findings are hypotheses, not test results. They come from code checks, from synthetic personas (a language model role-playing a described persona) trying a task, and from a wording review. Be accurate and plain; do not invent anything.`,
     prompt: `Candidate findings (id, where it came from, text):\n${lines}\n\nAttached are some of the screenshots they refer to.\n\nDo this:\n- Merge candidates that describe the same underlying problem into one issue (list all their ids in "evidence").\n- Drop a candidate (put it in "dropped" with a short reason) if the screenshots and text do not support it, if it is a duplicate you merged, or if it is noise (for example dozens of small-target flags that do not matter, or a stumble that is only the synthetic persona scrolling). Do not drop a size-check finding about the main button being out of view, a dialog's buttons being out of reach, or content cut off, unless it is plainly harmless: designers rarely check small laptop windows.\n- For each issue write: a short title; "what" (what happens, one sentence, concrete); "why" (why it might matter to real users, one sentence, hedged, no certainty); "question_for_people" (one open question a researcher could ask real users to check it, for example \"Where would you look first to ...?\"); "problem": stops_task if the synthetic persona did not complete the task because of it, confusion if it may slow or mislead, which INCLUDES any finding about where the persona expected something to be, or a label or icon that points somewhere other than where the feature lives (a wayfinding problem), even when the run finished; cosmetic ONLY for purely visual polish (spacing, alignment, colour, typography) that does not change what a persona would understand or where it would look; "theme": wayfinding (where something is, or what an icon or label promises), wording, layout, accessibility, visual, or other; "screenshot_from": the id of the one candidate whose screenshot shows it best.\n- A run marked as having gone on to finish the task DID find what it was after. A hesitation, a scroll or a slight confusion in such a run is a sign of effort or doubt, never of "not found" or "cannot". Titles and descriptions must say what actually happened (for example "needed a scroll to reach the slider"), and an issue whose evidence comes only from runs that finished is at most "confusion", never "stops the task".
+- For each issue give "evidence_terms": 2 to 6 lowercase words or short phrases (for example "quick answer", "scroll") that a run's own steps must contain, in what the persona looked for, expected, meant to do or got, for that run to count as evidence for the issue. Use the words of the thing in question (the label, widget or action), not generic words such as "page", "click" or "company". The code searches ALL runs for these terms and does the counting itself, so a term that never occurs gives 0 runs; give them for wording findings too (the quoted wording).
+- Do not write how many runs, personas or sizes did something, and no "most", "all", "several" or "both" about them, in any field: the code adds the counts.
+- For each issue give "evidence_kind": "doubt" if the claim is that the synthetic persona hesitated, doubted or rated itself unsure (the code then counts only steps where it did, and leaves out doubts that came right after a failed action, which may be the tool); "seen" if the claim is about something the persona saw, read, used or did.
 - Never write that a control or setting does not exist; write that the synthetic persona did not find it. For each issue list "alternative_explanations": other reasons this could have happened, always including any limit of the tool (it cannot always see hidden or scrollable content, cannot always drag or hover, and may have clicked the wrong control) and the test account's state. Set "tool_limit_suspected" true if evidence is mostly candidates marked POSSIBLE TOOL LIMIT, or if the synthetic persona never reached the place where the thing would be.
 - "question_for_people" must be addressed to real users, open, and must not assume the finding (for example \"Where would you look first to ...?\", not \"Could you find the missing thing?\").
 - In titles, "what", "why" and alternatives say "the synthetic persona", never "the person", "users" or "people". Stay hedged: write "did not find" or "hesitated", never "cannot" or "failed". Treat each issue as a hypothesis for real users to confirm. Do not give severity scores. Keep each field short.` });
   return r.data;
 }
 
-export const SECTIONS = ['task', 'tool', 'page'];
+export const SECTIONS = ['task', 'tool', 'wording_other', 'page'];
 // Which part of the report an issue belongs to.
-//   page: found only by the size check (generic page lint, no persona behind it)
-//   tool: the model suspects a limit of the tool (a click that timed out, no matching control), or most of the walkthrough evidence is marked as possibly the tool
-//   task: everything else (walkthrough and wording findings), the only section that is ranked
-export function sectionOf(issue) {
+//   page:          found only by the size check (generic page lint, no persona behind it)
+//   tool:          the model suspects a limit of the tool (a click that timed out, no matching control), or most of the walkthrough evidence is marked as possibly the tool
+//   task:          walkthrough evidence, or a wording finding about a page that at least one counted run visited
+//   wording_other: wording findings about pages no counted run visited, or that no run's steps mention
+// `info` is what applyEvidence found ({ runs, visited, visitedAny, unverified, mostlyTool }). Without it (hand-made issues, old data) a wording finding is a task issue, as before.
+export function sectionOf(issue, info) {
   const ev = issue.evidenceCandidates || [];
   const by = issue.foundBy || [...new Set(ev.map(c => c.source))];
   if (by.length && by.every(s => s === 'size check')) return 'page';
   // a wording finding can't be a click problem, so the tool suspicion only counts where a walkthrough is part of the evidence
-  if (by.includes('walkthrough') && (issue.tool_limit_suspected || (ev.length && ev.filter(c => c.maybeTool).length / ev.length > 0.5))) return 'tool';
-  return 'task';
+  const mostlyTool = info ? info.mostlyTool : ev.length && ev.filter(c => c.maybeTool).length / ev.length > 0.5;
+  if (by.includes('walkthrough') && (issue.tool_limit_suspected || mostlyTool)) return 'tool';
+  if (!info) return 'task';
+  const pages = ev.filter(c => c.source === 'copy review' && c.url).map(c => urlKey(c.url));
+  // nothing in any run's steps backs it: it is a finding about the page's wording, not about what the personas did.
+  // Without terms (old issues.json, no model) nothing could be checked, so the pages every run visited decide instead.
+  if (!info.runs.length) return info.unverified && pages.some(k => k && info.visitedAny.has(k)) ? 'task' : 'wording_other';
+  if (ev.some(c => c.source === 'walkthrough' && info.runs.includes(c.run))) return 'task';
+  return pages.some(k => k && info.visited.has(k)) ? 'task' : 'wording_other';
+}
+
+const TOOL_NOTE = 'Steps that failed or came right after a failed action';
+// Counts, runs, personas, sizes and a cause key for one issue, worked out from the runs' own steps and not from what the model wrote.
+//   The model only says which words the claim needs (evidence_terms). Every step of every run is searched for them, so a run counts when its own steps mention a term,
+//   whether or not the model cited it, and a run it cited does not count when nothing in it does.
+//   evidence_kind "doubt" (the claim is that a persona hesitated) counts only steps where it did; "seen" (anything else) counts every step that mentions a term.
+//   A doubt that the tool may have spoiled (a failed step, or the step right after one) is not counted, unless the issue is about the tool or nothing else is left; the overlap is stated in alternative_explanations.
+//   Without terms (old issues.json, no model) the cited candidates are counted as before, with the same rule for the tool.
+// `ctx` = { runs: [{ id, pid, size, steps, stop, finalUrl }], startUrl }, as made by collect(). Returns the info sectionOf() needs.
+export function applyEvidence(issue, ctx) {
+  const ev = issue.evidenceCandidates || [], runs = ctx?.runs || [], byId = new Map(runs.map(r => [r.id, r]));
+  const terms = cleanTerms(issue.evidence_terms), doubt = issue.evidence_kind === 'doubt';
+  issue.evidence_terms = terms;
+  // 1. the steps that carry the claim
+  // "run#step" -> { run, step, s, tool }
+  const hits = new Map();
+  const add = (run, s, tool) => { const k = `${run}#${s?.step ?? ''}`; const h = hits.get(k); if (h) h.tool = h.tool || tool; else hits.set(k, { run, step: s?.step ?? null, s, tool }); };
+  const walk = ev.filter(c => c.source === 'walkthrough' && c.run);
+  const verified = terms.length > 0 && runs.length > 0;
+  if (verified) {
+    for (const r of runs) r.steps.forEach((s, idx) => { if (hasTerm(stepText(s), terms) && (!doubt || isDoubt(s))) add(r.id, s, toolAffected(r.steps, idx, r.stop)); });
+    // a cited walkthrough finding whose step cannot be looked up: its own text has to carry a term
+    for (const c of walk) { const r = byId.get(c.run), idx = r ? r.steps.findIndex(s => s.step === c.step) : -1; if (idx < 0 && hasTerm(candText(c), terms)) add(c.run, c.step != null ? { step: c.step } : null, !!c.maybeTool); }
+  } else {
+    for (const c of walk) { const r = byId.get(c.run), idx = r ? r.steps.findIndex(s => s.step === c.step) : -1; add(c.run, idx >= 0 ? r.steps[idx] : c.step != null ? { step: c.step } : null, !!c.maybeTool || (idx >= 0 && toolAffected(r.steps, idx, r.stop))); }
+  }
+  const all = [...hits.values()], toolHits = all.filter(h => h.tool), cleanHits = all.filter(h => !h.tool);
+  // with terms: most of the matching steps; without: most of the cited findings (as before; a wording finding can't be a tool problem, so it only dilutes)
+  const mostlyTool = verified ? all.length > 0 && toolHits.length / all.length > 0.5 : ev.length > 0 && ev.filter(c => c.maybeTool).length / ev.length > 0.5;
+  // 2. what is counted: a doubt the tool may have spoiled is not counted, unless the issue is about the tool or nothing else is left
+  const counted = (doubt || !verified) && !issue.tool_limit_suspected && cleanHits.length ? cleanHits : all;
+  const ids = runs.length ? runs.filter(r => counted.some(h => h.run === r.id)).map(r => r.id) : [...new Set(counted.map(h => h.run))];
+  const pidOf = id => byId.get(id)?.pid ?? String(id).split('__')[0];
+  issue.evidence_runs = ids;
+  issue.personas = [...new Set(ids.map(pidOf))];
+  issue.runsWith = ids.length;
+  issue.counts = { runs: ids.length, personas: issue.personas.length, steps: counted.filter(h => h.step != null).length };
+  issue.sizes = ids.length ? [...new Set(ids.map(id => byId.get(id)?.size ?? ev.find(c => (c.runs || []).includes(id))?.sizes?.[0]).filter(Boolean))] : [...new Set(ev.flatMap(c => c.sizes || []))];
+  // 3. the cause: what happened at the step where the issue occurs, per run (its first counted step); one key only when every counted run has the same one
+  const keys = {};
+  for (const id of ids) { const first = counted.filter(h => h.run === id && h.s?.action).sort((a, b) => a.step - b.step)[0]; keys[id] = first ? causeKey(first.s) : null; }
+  const distinct = new Set(Object.values(keys));
+  issue.cause_keys = keys;
+  issue.cause_key = ids.length && distinct.size === 1 && !distinct.has(null) ? [...distinct][0] : null;
+  // 4. say what was left out
+  const alt = (issue.alternative_explanations || []).filter(a => !String(a).startsWith(TOOL_NOTE));
+  if (counted.length < all.length) { const lost = new Set(toolHits.map(h => h.run)); alt.push(`${TOOL_NOTE} (${toolHits.length} of ${all.length} matching steps, in ${lost.size} run${lost.size === 1 ? '' : 's'}) may reflect a limit of the tool and not a doubt about the app, so they are not counted here.`); }
+  if (issue.alternative_explanations || alt.length) issue.alternative_explanations = alt;
+  // 5. where it was visited, for the wording findings
+  const seenBy = list => { const set = new Set(); for (const r of list) for (const x of [ctx?.startUrl, r?.finalUrl, ...(r?.steps || []).map(s => s.url)]) { const k = x && urlKey(x); if (k) set.add(k); } return set; };
+  return { runs: ids, visited: seenBy(ids.map(id => byId.get(id))), visitedAny: seenBy(runs), unverified: !verified, mostlyTool };
 }
 
 const BANDS = ['Persona did not complete the task', 'Repeated across personas, runs or sizes', 'May cause confusion or hesitation', 'Cosmetic'];
-export function order(issues, totalRuns) {
+export function order(issues, totalRuns, ctx) {
   for (const i of issues) {
-    i.runsWith = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []))].length;
-    i.sizes = [...new Set((i.evidenceCandidates || []).flatMap(c => c.sizes || []))];
-    i.routes = [...new Set((i.evidenceCandidates || []).map(c => c.route).filter(Boolean))];
-    i.personas = [...new Set((i.evidenceCandidates || []).flatMap(c => c.runs || []).map(id => String(id).split('__')[0]))];
-    i.foundBy = [...new Set((i.evidenceCandidates || []).map(c => c.source))];
-    i.section = sectionOf(i);
+    const ev = i.evidenceCandidates || [];
+    i.foundBy = [...new Set(ev.map(c => c.source))];
+    // runs and steps are counted from the run data that collect() left on its candidates; hand-made candidates have none and are counted as cited
+    const found = ctx || ev.find(c => c.ctx)?.ctx, info = found ? applyEvidence(i, found) : null;
+    if (!info) {
+      i.evidence_runs = [...new Set(ev.flatMap(c => c.runs || []))];
+      i.runsWith = i.evidence_runs.length;
+      i.sizes = [...new Set(ev.flatMap(c => c.sizes || []))];
+      i.personas = [...new Set(i.evidence_runs.map(id => String(id).split('__')[0]))];
+      i.counts = { runs: i.runsWith, personas: i.personas.length, steps: ev.filter(c => c.source === 'walkthrough' && c.step != null).length };
+      i.cause_key = null;
+    }
+    delete i.routes;
+    i.section = sectionOf(i, info);
     if (i.section !== 'task') { i.rank = null; i.band = null; if (i.section === 'tool') i.demoted = 'Possibly caused by a limit of the tool, so it is not ranked with the task issues.'; continue; }
     if (i.theme === 'wayfinding' && i.problem === 'cosmetic') i.problem = 'confusion';   // where things are, or what an icon promises, is never merely visual
     const sizeCheck = (i.foundBy || []).includes('size check');
@@ -162,9 +285,16 @@ export function order(issues, totalRuns) {
     i.rank = i.problem === 'stops_task' ? 0 : repeated ? 1 : i.problem === 'confusion' ? 2 : 3;
     i.band = BANDS[i.rank];
   }
-  // Sections come first; the bands only rank the task issues. The other two sections are not ranked.
+  // Sections come first; the bands only rank the task issues. The other sections are not ranked.
   return issues.sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section)
     || (a.section === 'task' ? a.rank - b.rank || b.personas.length - a.personas.length || b.runsWith - a.runsWith || b.sizes.length - a.sizes.length : b.runsWith - a.runsWith));
+}
+
+// The merge model's output (as data, no model call) turned into ordered issues: the cited candidates attached, terms cleaned, everything recounted from the runs.
+export function applyMerge(merged, candidates, ctx = candidates?.ctx) {
+  const byId = Object.fromEntries((candidates || []).map(c => [c.id, c]));
+  const issues = (merged?.issues || []).map(i => { const ev = (i.evidence || []).map(id => byId[id]).filter(Boolean); return { ...i, evidenceCandidates: ev, shotCandidate: byId[i.screenshot_from] || ev.find(e => e.shot) || ev[0] }; }).filter(i => i.evidenceCandidates.length);
+  return order(issues, ctx?.runs?.length || 0, ctx);
 }
 
 // The "page checks" entries: the size-check-only issues, regrouped into one entry per check kind (whatever the model merged),

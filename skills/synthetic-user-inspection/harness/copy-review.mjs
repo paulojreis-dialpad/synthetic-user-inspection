@@ -1,4 +1,6 @@
 // A model reads the screens' wording, with no persona. Its findings are hypotheses for real users to check. Returns jargon, vague buttons, dead-end errors, inconsistent terms.
+// Every quoted text is then looked up in the captured text of the screen it was cited on: where it is not, it is moved to a screen where it is, or dropped and listed.
+// copy.json is { findings: [...], dropped: [...] }; readCopy() also reads the older plain list.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ask } from './providers.mjs';
@@ -39,18 +41,51 @@ export function findTextBox(quote, textRects) {
   return { x: x0, y: y0, w: Math.max(...rs.map(r => r.x + r.w)) - x0, h: Math.max(...rs.map(r => r.y + r.h)) - y0 };
 }
 
+// Is the quoted text really on this screen? Looks in the page text and in the visible text lines (case, spacing and punctuation ignored, whole words).
+export function quoteIn(quote, cell) {
+  const q = norm(quote); if (q.length < 2) return false;
+  const has = h => { const n = norm(h); return n ? (' ' + n + ' ').includes(' ' + q + ' ') : false; };
+  const rects = Array.isArray(cell?.textRects) ? cell.textRects : [];
+  return has(cell?.text) || rects.some(r => has(r?.t)) || has(rects.map(r => r?.t ?? '').join(' '));
+}
+// Where a quote belongs: the cell it was cited on if its text is there, else the first other cell where it is (same window size first), else null.
+export function cellForQuote(quote, cell, pool) {
+  if (quoteIn(quote, cell)) return cell;
+  const others = (pool || []).filter(c => c !== cell && !c.error && c.text);
+  return others.filter(c => c.size === cell?.size).find(c => quoteIn(quote, c)) || others.find(c => quoteIn(quote, c)) || null;
+}
+// What a run folder holds in copy.json: { findings, dropped }, whether it was written as a list (older versions) or as an object.
+export function readCopy(runDir) {
+  let j = null; try { j = JSON.parse(fs.readFileSync(path.join(runDir, 'copy.json'), 'utf8')); } catch {}
+  if (Array.isArray(j)) return { findings: j, dropped: [] };
+  return { findings: Array.isArray(j?.findings) ? j.findings : [], dropped: Array.isArray(j?.dropped) ? j.dropped : [] };
+}
+// Check the findings the model made for one screen. Returns { kept, dropped }; a moved finding carries the screen it was moved from.
+export function checkQuotes(findings, cell, pool) {
+  const kept = [], dropped = [];
+  for (const f of findings || []) {
+    const home = cellForQuote(f.text, cell, pool);
+    if (!home) { dropped.push({ text: f.text, where: f.where, type: f.type, screen: cell.screen, size: cell.size, reason: 'the quoted words are not in the text of any captured screen' }); continue; }
+    const box = findTextBox(f.text, home.textRects);
+    kept.push({ ...f, screen: home.screen, size: home.size, shot: 'sweep/' + home.shot, ...(box ? { box } : {}), ...(home === cell ? {} : { moved_from: cell.screen }) });
+  }
+  return { kept, dropped };
+}
+
 export async function copyReview(runDir, { provider, model, unknown = [], max = 4, askFn = ask }) {
   const grid = JSON.parse(fs.readFileSync(path.join(runDir, 'sweep/size-grid.json'), 'utf8'));
   const prefer = grid.find(c => c.size === 'small-laptop')?.size || grid[0]?.size;
   const cells = []; const seen = new Set();
   for (const c of grid.filter(c => c.size === prefer && !c.error && c.text)) if (!seen.has(c.screen)) { seen.add(c.screen); cells.push(c); }
-  const all = [];
+  const all = [], dropped = [];
   for (const c of cells.slice(0, max)) {
     const r = await askFn({ provider, model, cwd: runDir, schema: SCHEMA, images: ['sweep/' + c.shot],
       system: 'You review the wording of one screen of a web app for a designer. You are not role-playing a persona. Find wording that a first-time visitor could misread or not understand. Report only words that are really on the screen.',
       prompt: `Look at the screenshot and the page text below. List up to 8 wording problems: jargon or acronyms, terms used without explanation, vague buttons (for example "Continue" or "Submit" with no object), error messages with no way forward, the same thing called two different names, idioms, metaphors or internal product names. Quote the words verbatim, exactly as they appear in the screenshot (same spelling, capitalisation and punctuation, nothing paraphrased or shortened in the middle). For each, write one short reason and one open question a researcher could ask real users to check it, for example "Where would you look first to ...?". Write the reason as a hypothesis ("may be misread"), not a fact. If the wording is fine, return an empty list; do not invent problems.${unknown.length ? `\n\nThe intended persona is described as not recognising these words, so flag them if they appear without explanation: ${unknown.join('; ')}.` : ''}\n\nPAGE TEXT:\n"""\n${c.text}\n"""\nCONTROL NAMES: ${c.controlNames.join(' | ')}` });
-    for (const f of r.data.findings || []) { const box = findTextBox(f.text, c.textRects); all.push({ ...f, screen: c.screen, size: c.size, shot: 'sweep/' + c.shot, ...(box ? { box } : {}) }); }
+    const k = checkQuotes(r.data.findings, c, grid);
+    all.push(...k.kept); dropped.push(...k.dropped);
   }
-  fs.writeFileSync(path.join(runDir, 'copy.json'), JSON.stringify(all, null, 1));
+  fs.writeFileSync(path.join(runDir, 'copy.json'), JSON.stringify({ findings: all, dropped }, null, 1));
+  all.dropped = dropped;
   return all;
 }
