@@ -4,7 +4,7 @@
 #   sw doctor [URL] [--live] [--json] [--browsers]   check the machine, model commands and one URL
 #   sw install-skill --project DIR | --global  link the skill for Claude Code and Codex (nothing happens without one of these)
 #   sw walk|batch|sweep|serve|peek|login ...   see harness/*.mjs
-HERE="$(cd "$(dirname "$0")/.." && pwd)"
+HERE="$(cd "$(dirname "$0")/.." && pwd -P)"   # the real path: the skill is often installed as a symlink
 SUI_HOME="${SUI_HOME:-$HOME/.synthetic-user-inspection}"
 case "$SUI_HOME" in "~"|"~/"*) SUI_HOME="$HOME${SUI_HOME#\~}";; esac
 case "$SUI_HOME" in /*) ;; *) SUI_HOME="$PWD/$SUI_HOME";; esac   # a relative path would move with the current folder
