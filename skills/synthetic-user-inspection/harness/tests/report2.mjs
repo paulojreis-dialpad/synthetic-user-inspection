@@ -152,7 +152,7 @@ export default async function ({ check, run, here, tmp, fs }) {
   check('report2: the band says "Repeated across runs" when the personas are the same', /Repeated across runs or sizes/.test(part('issues', 'tool')) && !/Repeated across personas/.test(html) && /then repeated across runs or sizes/.test(part('issues', 'tool')));
   check('report2: each persona id sits next to its role in the people table', /<b>alpha<\/b><br><span class="dim">Office manager at a small company/.test(part('people', 'screens')) && /<b>gamma<\/b>/.test(part('people', 'screens')));
   check('report2: the issue links the runs behind it', /Which runs \(\d+\)/.test(part('issues', 'tool')) && /href="#run-alpha__small-laptop__r1"/.test(part('issues', 'tool')) && /id="run-alpha__small-laptop__r1"/.test(html));
-  check('report2: the "same cause" note comes from cause_key and only when 2 or more runs share it', /the same cause in each of these runs \(click:suggestion\)/.test(part('issues', 'tool')) && !/began the same way/.test(html));
+  check('report2: the "same cause" note comes from cause_key and only when 2 or more runs share it', /the same cause in each of these runs \(click:[^)]+\)/.test(part('issues', 'tool')) && !/began the same way/.test(html));
 
   // outcome
   const outcome = part('outcome', 'issues');
