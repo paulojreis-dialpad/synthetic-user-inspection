@@ -1,7 +1,7 @@
 {
   "name": "synthetic-user-inspection",
   "description": "Walk through a web app as a synthetic persona, check screens at real window sizes and read the copy for jargon. Builds one HTML report of hypotheses for real users to confirm.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": { "name": "Paulo Reis" },
   "repository": "https://github.com/paulojreis-dialpad/synthetic-user-inspection",
   "keywords": ["design", "usability", "ux", "copy", "responsive", "inspection"]
