@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2
 
 Fix: `sw login` did nothing, silently and with exit 0, when the skill was started through a symlink (the main block compared a symlinked path with a real one); it now compares real paths, `bin/sw` resolves symlinks, and a login that cannot run says why and exits non-zero. `sw login` now also grants the local-network permission when the adapter has `browser.localDevAssets`.
 
