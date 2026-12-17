@@ -87,14 +87,23 @@ export function clampBox(box, vw, vh) {
   if (x1 <= x0 || y1 <= y0) return null;
   return { x: Math.round(x0), y: Math.round(y0), w: Math.max(1, Math.round(x1 - x0)), h: Math.max(1, Math.round(y1 - y0)) };
 }
-// A flag keeps its box only when some of it is inside the window (clamped to it). Otherwise the box is dropped and the flag says offscreen: true.
-// At most `cap` boxes per kind are kept on one screen; the rest stay as flags without a box.
+// Why a box is outside the window, in plain words.
+export function offscreenWhy(box, vw, vh) {
+  if (!box) return 'outside the window';
+  if (box.x + box.w <= 0) return `left of the window (x=${box.x}, right edge at ${box.x + box.w})`;
+  if (box.y + box.h <= 0) return `above the window (y=${box.y}, bottom edge at ${box.y + box.h})`;
+  if (box.y >= vh) return `below the visible window (y=${box.y}, window is ${vh}px tall; reachable by scrolling)`;
+  if (box.x >= vw) return `right of the window (x=${box.x}, window is ${vw}px wide)`;
+  return 'outside the window';
+}
+// A flag keeps its box only when some of it is inside the window (clamped to it). Otherwise the box is dropped and the flag says offscreen: true, with offscreenWhy.
+// The unclamped rectangle stays in `rect`. At most `cap` boxes per kind are kept on one screen; the rest stay as flags without a box.
 export function fitFlagBoxes(flags, viewport, cap = 12) {
   const kept = {};
   return flags.map(f => {
     if (!f.box) return f;
     const { box, ...rest } = f; const b = clampBox(box, viewport.w, viewport.h);
-    if (!b) return { ...rest, offscreen: true };
+    if (!b) return { ...rest, offscreen: true, offscreenWhy: offscreenWhy(box, viewport.w, viewport.h) };
     kept[f.kind] = (kept[f.kind] || 0) + 1;
     return kept[f.kind] <= cap ? { ...rest, box: b } : rest;
   });
@@ -142,6 +151,123 @@ export function pageSnapshot(opts = {}) {
     const wrap = el.closest('label'); if (wrap && el.tagName !== 'BUTTON') return wrap.innerText.trim();
     return (el.innerText || el.value || el.placeholder || el.title || '').trim().replace(/\s+/g, ' ');
   };
+  // ---- page-check helpers: what a control is called, what is hidden on purpose, what text is really cut ----
+  const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const letters = s => /[\p{L}\p{N}]/u.test(s);
+  // A short, stable description of where an element sits (its parent and itself, by tag, id and class), so the same element gets the same hint on every screen size.
+  const hintOf = el => {
+    const one = e => {
+      if (!e || e.nodeType !== 1) return '';
+      let s = e.localName;
+      if (e.id && e.id.length <= 30 && !/\d{3,}/.test(e.id)) return s + '#' + e.id;
+      const cl = [...e.classList].filter(c => c.length <= 24 && !/^(css|sc|jsx|svelte|emotion|styled)-|^(is|has|js)-|^(active|open|opened|selected|current|hover|focus|focused|expanded|collapsed|show|shown|visible|hidden|disabled)$|\d{3,}|[a-z]\d.*[a-z]\d/i.test(c)).slice(0, 2);
+      return cl.length ? s + '.' + cl.join('.') : s;
+    };
+    return [one(el.parentElement), one(el)].filter(Boolean).join(' > ').slice(0, 80);
+  };
+  // Text a CSS ::before / ::after adds (a person reads it, and so does a screen reader).
+  const pseudoText = (el, which) => {
+    try { const m = (getComputedStyle(el, which).content || '').match(/"(?:[^"\\]|\\.)*"/g); return m ? m.map(x => x.slice(1, -1).replace(/\\(.)/g, '$1')).join('') : ''; } catch { return ''; }
+  };
+  // The text a control shows or carries: its words, an image's alt, an svg's title, text in a shadow root and in the slots it fills, text a stylesheet adds.
+  const collect = (node, acc, depth, force) => {
+    if (acc.n > 400 || depth > 14) return;
+    const add = t => { t = String(t ?? ''); acc.s += ' ' + t; acc.n += t.length; };
+    if (node.nodeType === 3) { add(node.textContent); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (/^(script|style|noscript|template)$/.test(tag)) return;
+    if (!(force && depth === 0)) { const cs = getComputedStyle(node); if (cs.display === 'none' || cs.visibility === 'hidden') return; }
+    const aria = node.getAttribute('aria-label');
+    if (aria && aria.trim() && depth > 0) { add(aria); return; }
+    if (tag === 'img') { add(node.getAttribute('alt')); return; }
+    if (tag === 'svg') { add(node.getAttribute('aria-label') || node.querySelector(':scope > title')?.textContent || [...node.querySelectorAll('text')].map(t => t.textContent).join(' ')); return; }
+    if (tag === 'input') { const t = (node.type || '').toLowerCase(); add(t === 'image' ? node.getAttribute('alt') : /^(button|submit|reset)$/.test(t) ? node.value : ''); return; }
+    add(pseudoText(node, '::before'));
+    if (tag === 'slot') { const a = node.assignedNodes({ flatten: true }); (a.length ? a : [...node.childNodes]).forEach(c => collect(c, acc, depth + 1)); }
+    else if (node.shadowRoot) node.shadowRoot.childNodes.forEach(c => collect(c, acc, depth + 1));
+    else node.childNodes.forEach(c => collect(c, acc, depth + 1));
+    add(pseudoText(node, '::after'));
+  };
+  const textOf = (node, force) => { const acc = { s: '', n: 0 }; collect(node, acc, 0, force); return norm(acc.s); };
+  // Every text node on the page (shadow roots too) with where it is, built once and only if some control has no name yet.
+  let allText = null;
+  const pageText = () => allText || (allText = (() => {
+    const out = [];
+    const walk = root => {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode()) && out.length < 6000;) {
+        const t = n.textContent.trim(); if (!t) continue;
+        const pe = n.parentElement; if (!pe || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(pe.tagName)) continue;
+        const rg = document.createRange(); rg.selectNodeContents(n); const q = rg.getBoundingClientRect();
+        if (!q.width || !q.height) continue;
+        const cs = getComputedStyle(pe); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+        out.push({ t, q, pe });
+      }
+      for (const e of root.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document.body); return out.sort((a, b) => a.q.top - b.q.top);   // sorted by top edge so a box finds its text without scanning everything
+  })());
+  // Visible words lying wholly inside a box: a label drawn over or beside a control that holds only an image.
+  const textOver = (box, el) => {
+    const all = pageText(), hits = [];
+    let lo = 0, hi = all.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid].q.top < box.top - 2) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < all.length && all[i].q.top <= box.bottom && hits.length < 6; i++) {
+      const { q, pe, t } = all[i];
+      if (q.left < box.left - 2 || q.right > box.right + 2 || q.bottom > box.bottom + 2) continue;
+      const other = pe.closest(sel);   // words that belong to a different control are that control's name, not this one's
+      if (other && other !== el && !el.contains(other) && !other.contains(el)) continue;
+      hits.push(t);
+    }
+    return hits.join(' ');
+  };
+  // What a control is called, in the order a browser looks: aria-labelledby, aria-label, an image's alt, its label, its content, title, placeholder, then words drawn over it.
+  const accName = (el, box) => {
+    const tag = el.localName, root = el.getRootNode();
+    const lb = el.getAttribute('aria-labelledby'); let badRef = false;
+    if (lb) {
+      const t = norm(lb.split(/\s+/).map(id => { const t = (root.getElementById ? root.getElementById(id) : null) || document.getElementById(id); return t ? textOf(t, true) : ''; }).join(' '));
+      if (letters(t)) return { text: t, from: 'aria-labelledby' }; badRef = true;
+    }
+    const al = el.getAttribute('aria-label'); if (al && letters(al)) return { text: norm(al), from: 'aria-label' };
+    if (tag === 'img' || tag === 'area' || (tag === 'input' && el.type === 'image')) { const alt = el.getAttribute('alt'); if (alt && letters(alt)) return { text: norm(alt), from: 'image alt' }; }
+    const lab = el.labels && [...el.labels].map(l => textOf(l, true)).join(' '); if (lab && letters(lab)) return { text: norm(lab), from: 'label' };
+    const own = textOf(el, true); if (letters(own)) return { text: own, from: 'text' };
+    for (const a of ['title', 'placeholder']) { const v = el.getAttribute(a); if (v && letters(v)) return { text: norm(v), from: a }; }
+    const over = box ? textOver(box, el) : ''; if (letters(over)) return { text: norm(over), from: 'visible text over it' };
+    return { text: '', from: '', badRef, symbols: own && !letters(own) ? own.slice(0, 12) : '' };
+  };
+  // Why there is no name, in the words of what was looked for.
+  const whyUnnamed = (el, an) => {
+    const tag = el.localName, field = /^(input|textarea|select)$/.test(tag), bits = [];
+    bits.push(an.symbols ? `text is only symbols (${an.symbols})` : field ? 'no label' : 'no text');
+    bits.push('no aria-label');
+    if (an.badRef) bits.push('aria-labelledby points to nothing readable');
+    if (field) bits.push('no placeholder');
+    bits.push('no title');
+    if (tag === 'img' || tag === 'area' || el.type === 'image') bits.push(el.hasAttribute('alt') ? 'empty alt' : 'no alt');
+    else if (el.querySelector('img')) bits.push('image inside has no alt');
+    if (tag === 'svg' || el.querySelector('svg')) bits.push('no svg title');
+    return bits.join(', ');
+  };
+  // Text a person cannot see on purpose: screen-reader-only styles, image-replacement text, a clipped 1px box.
+  const hiddenStyle = (cs, r, self) => {
+    const c = (cs.clip || '').replace(/[\s,]+/g, ' ').replace(/px/g, '');
+    if (/^rect\((0|1) \1 \1 \1\)$/.test(c) || /^inset\((50|100)%/.test(cs.clipPath || '') || (r.width <= 2 && r.height <= 2 && cs.overflow !== 'visible')) return true;
+    // font-size:0 is also a layout trick on wrappers, so it only counts on the element itself
+    return self && (parseFloat(cs.fontSize) === 0 || parseFloat(cs.textIndent) <= -500);
+  };
+  const hiddenOnPurpose = el => { for (let e = el, k = 0; e && k < 5 && e !== document.body; e = e.parentElement, k++) if (hiddenStyle(getComputedStyle(e), e.getBoundingClientRect(), e === el)) return true; return false; };
+  const skipLike = (el, name) => (el.localName === 'a' && (el.getAttribute('href') || '').startsWith('#')) || /^\s*(skip|jump)\b|^\s*go to (the )?(main|content)/i.test(name);
+  // Controls placed outside the window on purpose are not layout problems: a screen-reader-only control, a skip link parked off-screen, anything parked far away (left:-9999px).
+  const helperOf = (el, box, name) => {
+    const R = box.right + ox + window.scrollX, B = box.bottom + oy + window.scrollY, parked = R <= 0 || B <= 0;
+    if (hiddenOnPurpose(el)) return 'hidden on purpose (screen-reader-only or clipped to nothing)';
+    if (parked && skipLike(el, name)) return 'skip link parked off-screen';
+    if (R <= -500 || B <= -500) return 'parked far off-screen';
+    return '';
+  };
   // The open dialog (if any): its controls are what the person is working with, even those below its fold.
   const dlgCands = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],[class*=modal i]')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 150 && r.height > 100 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' && r.width * r.height < vw * vh * 0.97; });
   const dlg = dlgCands.reverse().find(e => !dlgCands.some(o => o !== e && e.contains(o))) || dlgCands[0] || null;
@@ -160,11 +286,18 @@ export function pageSnapshot(opts = {}) {
     const inView = r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw;
     let covered = false;
     if (inView) { try { const top = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); covered = !!top && !(top === el || el.contains(top) || top.contains(el)); } catch {} }
+    const nm = nameOf(el);
+    let hasName = letters(nm), found = null, why = '';
+    // The visible name can live where the plain text read misses it (image alt, aria-labelledby, svg title, slotted or shadow text): look there before calling a control unnamed.
+    if (!hasName) { const an = accName(el, r); if (letters(an.text)) { hasName = true; found = an; } else why = whyUnnamed(el, an); }
+    // Only a control that could be flagged needs the check for being hidden on purpose.
+    const helper = (!hasName || r.right + ox > MVW + 1 || r.top + oy >= MVH || r.right + ox <= 0 || r.bottom + oy <= 0 || Math.min(tr.width, tr.height) < 24) ? helperOf(el, r, found?.text || nm) : '';
     return {
       id: n, inDialog: !!dlg && dlg.contains(el), tag: el.tagName.toLowerCase(), target: { w: Math.round(tr.width), h: Math.round(tr.height) }, type: el.getAttribute('type') || '',
-      role: el.getAttribute('role') || '', name: nameOf(el).slice(0, 120),
+      role: el.getAttribute('role') || '', name: nm.slice(0, 120),
       near: [...(el.parentElement?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').slice(0, 40),
-      hasName: /[\p{L}\p{N}]/u.test(nameOf(el)), placeholder: el.getAttribute('placeholder') || '',
+      hasName, ...(found ? { nameFrom: found.from, accName: found.text.slice(0, 120) } : {}), ...(why ? { nameWhy: why } : {}), ...(helper ? { helper } : {}),
+      hint: hintOf(el), placeholder: el.getAttribute('placeholder') || '',
       value: (el.value ?? '').toString().slice(0, 60), state: stateOf(el),
       box: { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) },
       inView: inView && r.top + oy >= 0 && r.left + ox >= 0 && r.bottom + oy <= MVH && r.right + ox <= MVW, covered,
@@ -173,16 +306,44 @@ export function pageSnapshot(opts = {}) {
       clipped: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible',
     };
   });
-  const clippedEls = [...document.querySelectorAll('body *')].filter(el => {
-    if (!el.childNodes.length || !visible(el)) return false;
-    const hasText = [...el.childNodes].some(c => c.nodeType === 3 && c.textContent.trim());
-    if (!hasText) return false;
-    const cs = getComputedStyle(el);
-    return el.scrollWidth > el.clientWidth + 1 && (cs.overflow !== 'visible' || cs.textOverflow === 'ellipsis') && !el.title;
-  });
-  const clippedText = clippedEls.map(el => (el.innerText || '').trim().slice(0, 60));
-  // Same order as clippedText: where each cut-off element is in the main window.
-  const clippedBoxes = clippedEls.map(el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }; });
+  // Text that is really cut off: a box that clips (overflow hidden or clip) holding text that runs past its edge, with part of it still showing.
+  // Overflow that only comes from something else in the box, hidden text, a scroll area, or a title/aria-label that gives the whole text, is not cut-off text.
+  const cuts = [], cutSeen = new Set(), skipText = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
+  for (const host of deepAll(document.body, '*')) {
+    if (cuts.length >= 60) break;
+    const cs = getComputedStyle(host), clipX = /^(hidden|clip)$/.test(cs.overflowX), clipY = /^(hidden|clip)$/.test(cs.overflowY);
+    if (!clipX && !clipY) continue;
+    if (!((clipX && host.scrollWidth > host.clientWidth + 1) || (clipY && host.scrollHeight > host.clientHeight + 1))) continue;
+    const r = host.getBoundingClientRect(); if (r.width < 1 || r.height < 1 || !visible(host)) continue;
+    const bw = k => parseFloat(cs['border' + k + 'Width']) || 0, ell = /ellipsis/.test(cs.textOverflow), pd = k => ell ? parseFloat(cs['padding' + k]) || 0 : 0;
+    const cr = { l: r.left + bw('Left') + pd('Left'), t: r.top + bw('Top'), r: r.right - bw('Right') - pd('Right'), b: r.bottom - bw('Bottom') };
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT); let seen = 0;
+    for (let node; (node = walker.nextNode()) && seen < 80;) {
+      const full = norm(node.textContent); if (!full || cutSeen.has(node)) continue;
+      const pe = node.parentElement; if (!pe || skipText.test(pe.tagName)) continue;
+      seen++;
+      let hidden = false;
+      for (let e = pe; e; e = e.parentElement) { const ecs = getComputedStyle(e); if (ecs.display === 'none' || ecs.visibility === 'hidden' || hiddenStyle(ecs, e.getBoundingClientRect(), e === pe)) { hidden = true; break; } if (e === host) break; }
+      if (hidden) continue;
+      const rg = document.createRange(); rg.selectNodeContents(node);
+      const lines = [...rg.getClientRects()].filter(q => q.width > 0 && q.height > 0); if (!lines.length) continue;
+      const cutX = clipX && lines.some(q => (q.left < cr.r - 1 && q.right > cr.r + 1.5) || (q.right > cr.l + 1 && q.left < cr.l - 1.5));
+      const inside = lines.filter(q => q.top < cr.b - 1 && q.bottom > cr.t + 1);   // lines at least partly inside the box vertically
+      const cutY = clipY && inside.length > 0 && (lines.some(q => q.top >= cr.b - 1) || inside.some(q => q.bottom - cr.b > Math.max(2, q.height * 0.3) || cr.t - q.top > Math.max(2, q.height * 0.3)));
+      if (!cutX && !cutY) continue;
+      let exposed = false;   // a title or aria-label that holds the whole text lets people read it
+      const low = full.toLowerCase();
+      for (let e = pe, k = 0, up = 0; e && k < 12 && e !== document.body; e = e.parentElement, k++) {
+        if ([e.getAttribute('title'), e.getAttribute('aria-label')].some(v => v && norm(v).toLowerCase().includes(low))) { exposed = true; break; }
+        if ((e === host || up) && ++up > 3) break;   // the text, up to the clipping box, and two levels above it
+      }
+      if (exposed) continue;
+      cutSeen.add(node);
+      cuts.push({ text: full.slice(0, 60), box: { x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }, hint: hintOf(host), how: cutX ? (ell ? 'ellipsis' : 'wider') : 'lines' });
+      break;   // one flag per clipping box
+    }
+  }
+  const clippedText = cuts.map(c => c.text), clippedBoxes = cuts.map(c => c.box), clippedHints = cuts.map(c => c.hint), clippedHow = cuts.map(c => c.how);
   const overlays = [...document.querySelectorAll('[role=dialog],.modal,[aria-modal=true]')].filter(visible)
     .map(el => { const r = el.getBoundingClientRect(); return { text: (el.innerText || '').trim().slice(0, 40), top: Math.round(r.top), bottom: Math.round(r.bottom), taller: r.height > vh }; });
   // Text that is inside the window right now: what the screenshot shows.
@@ -235,31 +396,62 @@ export function pageSnapshot(opts = {}) {
     hScroll: document.documentElement.scrollWidth > vw + 1,
     innerScrollers: [...document.querySelectorAll('body *')].filter(e => e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && visible(e)).length,
     scrollAreas: [...document.querySelectorAll('body *')].filter(e => e.scrollHeight > e.clientHeight + 24 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) && visible(e) && e.clientHeight > 80).map(e => { const r = e.getBoundingClientRect(); return { label: (e.getAttribute('aria-label') || e.getAttribute('role') || (e.innerText || '').trim().split('\n')[0] || e.tagName).slice(0, 40), moreBelow: Math.round(e.scrollHeight - e.clientHeight - e.scrollTop), moreAbove: Math.round(e.scrollTop), x: Math.round(r.x + ox), y: Math.round(r.y + oy), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(a => a.moreBelow > 24 || a.moreAbove > 24).slice(0, 5),
-    items, clippedText, clippedBoxes, overlays, textRects, dpr: window.devicePixelRatio,
+    items, clippedText, clippedBoxes, clippedHints, clippedHow, overlays, textRects, dpr: window.devicePixelRatio,
     text: document.body.innerText.replace(/\n{3,}/g, '\n\n').slice(0, 6000),
     viewText: parts.join('').replace(/[ \t]+\n/g, '\n').trim().slice(0, 3000),
   };
 }
 
+// A stable identity for a flag: kind, the label it is about (lower case, words only), and a hint of where the element sits.
+// The same problem on another screen or at another size gets the same key, so a report can count distinct flags instead of flags x screens x sizes.
+export const normLabel = s => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60);
+export const flagKey = (kind, label = '', hint = '') => [kind, normLabel(label), String(hint ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)].join('|');
+
 // Code checks only. Findings are facts about the page, not opinions.
+// Every flag has a `key` (see flagKey). A flag about an element also has `label` (what it is called, or its tag), `rect` (where it is, CSS px in the window, not clamped) and `why`
+// (what was looked for or what is wrong, in plain words). Controls that are off-screen on purpose (skip links, screen-reader-only text, parked far away) are never flagged.
 export function layoutFlags(snap, size) {
   const flags = [];
-  const add = (kind, detail, box) => flags.push({ kind, detail, ...(box ? { box } : {}) });
-  if (snap.hScroll) add('horizontal-scroll', `page is ${snap.scrollW}px wide in a ${snap.viewport.w}px window`);
-  else if (snap.innerScrollers) add('inner-horizontal-scroll', `${snap.innerScrollers} area(s) scroll sideways inside the page`);
+  const add = (kind, detail, box, extra = {}) => {
+    const { label = '', hint = '', ...rest } = extra;
+    flags.push({ kind, detail, ...(rest.why ? { why: rest.why } : {}), ...(box ? { label: label || '', rect: box } : label ? { label } : {}), key: flagKey(kind, label, hint), ...(box ? { box } : {}) });
+  };
+  if (snap.hScroll) add('horizontal-scroll', `page is ${snap.scrollW}px wide in a ${snap.viewport.w}px window`, null, { why: `the page is ${snap.scrollW}px wide, the window ${snap.viewport.w}px` });
+  else if (snap.innerScrollers) add('inner-horizontal-scroll', `${snap.innerScrollers} area(s) scroll sideways inside the page`, null, { why: `${snap.innerScrollers} area(s) are wider than their box and scroll sideways` });
   for (const it of snap.items) {
-    if (it.offRight) add('control-off-screen-right', `"${it.name || it.tag}" extends past the right edge`, it.box);
-    if (it.primary && it.belowFold) add('primary-below-fold', `"${it.name}" starts at y=${it.box.y}, window is ${snap.viewport.h}px tall`, it.box);
-    if (!it.hasName) add('control-without-name', `${it.tag} "${it.name}" at (${it.box.x},${it.box.y}) has no text name (icon only or empty)`, it.box);
-    if (size.touch && (it.target.w < 24 || it.target.h < 24)) add('small-touch-target', `"${it.name}" is ${it.target.w}x${it.target.h}px`, it.box);
+    if (it.helper) continue;   // hidden on purpose: a skip link, screen-reader-only text, something parked far off-screen
+    const label = it.name || it.accName || it.tag, hint = it.hint || it.tag;
+    if (it.offRight) add('control-off-screen-right', `"${it.name || it.tag}" extends past the right edge`, it.box, { label, hint, why: `right edge at x=${it.box.x + it.box.w}, window is ${snap.viewport.w}px wide` });
+    if (it.primary && it.belowFold) add('primary-below-fold', `"${it.name}" starts at y=${it.box.y}, window is ${snap.viewport.h}px tall`, it.box, { label, hint, why: `main action starts at y=${it.box.y}, below the ${snap.viewport.h}px window` });
+    if (!it.hasName) add('control-without-name', `${it.tag} "${it.name}" at (${it.box.x},${it.box.y}) has no text name (icon only or empty)`, it.box, { label: it.tag, hint, why: it.nameWhy || 'no text, no aria-label, no title' });
+    if (size.touch && (it.target.w < 24 || it.target.h < 24)) add('small-touch-target', `"${it.name}" is ${it.target.w}x${it.target.h}px`, it.box, { label, hint, why: `${it.target.w}x${it.target.h}px, under 24x24px on a touch screen` });
   }
   {   // one flag per distinct text; its box is the first copy of that text inside the window (else the first copy, which the sweep marks offscreen)
     const rank = b => b ? (clampBox(b, snap.viewport.w, snap.viewport.h) ? 2 : 1) : 0, at = new Map();
-    (snap.clippedText || []).forEach((t, i) => { const b = snap.clippedBoxes?.[i] || null; if (!at.has(t) || rank(b) > rank(at.get(t))) at.set(t, b); });
-    for (const [t, b] of at) add('clipped-text', `"${t}" is cut off with no tooltip`, b);
+    (snap.clippedText || []).forEach((t, i) => { const b = snap.clippedBoxes?.[i] || null; if (!at.has(t) || rank(b) > rank(at.get(t).b)) at.set(t, { b, hint: snap.clippedHints?.[i] || '', how: snap.clippedHow?.[i] || '' }); });
+    const WHY = { ellipsis: 'text is longer than its box and ends in an ellipsis; no title or aria-label holds the full text', wider: 'text runs past the edge of a box that hides overflow; no title or aria-label holds the full text', lines: 'more lines of text than the box shows; no title or aria-label holds the full text' };
+    for (const [t, v] of at) add('clipped-text', `"${t}" is cut off with no tooltip`, v.b, { label: t, hint: v.hint, why: WHY[v.how] || 'text is cut by its box; no title or aria-label holds the full text' });
   }
-  for (const o of snap.overlays) if (o.taller) add('dialog-taller-than-window', `dialog "${o.text}" is taller than the ${snap.viewport.h}px window`);
+  for (const o of snap.overlays) if (o.taller) add('dialog-taller-than-window', `dialog "${o.text}" is taller than the ${snap.viewport.h}px window`, null, { label: o.text, why: `the dialog is taller than the ${snap.viewport.h}px window` });
   return flags;
+}
+
+// ---- window sizes: what the browser really gave us ----
+// The size a preset asks for, in CSS px at a zoom (what openContext opens).
+export const requestedViewport = (size, zoom = 1) => ({ w: Math.round(size.width / zoom), h: Math.round(size.height / zoom) });
+// True when the window the browser gave differs from the one asked for by more than 5% in width or height.
+export function viewportClamped(requested, achieved, tol = 0.05) {
+  if (!requested || !achieved || ![requested.w, requested.h, achieved.w, achieved.h].every(Number.isFinite)) return false;
+  return Math.abs(achieved.w - requested.w) > requested.w * tol || Math.abs(achieved.h - requested.h) > requested.h * tol;
+}
+// A saved browser profile opens a visible window (headless: false by default); that window is held to the screen. Without a profile the size is emulated and exact.
+export const isVisibleAdapter = cfg => !!cfg?.profile && !(cfg.headless ?? false);
+// With a visible window, a size that was clamped to the screen can give exactly the window an earlier size gave. Returns the name of that earlier size, else null.
+// `seen` lists the cells actually captured ({ size, zoom, viewport, dpr }); `cell` is the new one ({ zoom, viewport, dpr, windowClamped }).
+export function sameCapture(seen, cell, { visible } = {}) {
+  if (!visible || !cell?.windowClamped || !cell.viewport) return null;
+  const m = (seen || []).find(s => s.zoom === cell.zoom && s.viewport && Math.abs(s.viewport.w - cell.viewport.w) <= 2 && Math.abs(s.viewport.h - cell.viewport.h) <= 2 && (s.dpr ?? null) === (cell.dpr ?? null));
+  return m ? m.size : null;
 }
 
 // The page and every visible iframe (cookie and consent managers, embedded forms) as one list of controls.

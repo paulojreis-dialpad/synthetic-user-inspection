@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skip links and off-screen helpers</title>
+<style>body{margin:0;font:16px/1.4 system-ui,sans-serif}.abs{position:absolute}</style>
+<body>
+<a id="skip-far" class="abs" href="#main" style="left:-9999px;top:0">Skip to main content</a>
+<a id="skip-above" class="abs" href="#main" style="left:0;top:-40px;width:150px;height:30px">Skip to content</a>
+<a id="skip-near" class="abs" href="#main" style="left:-170px;top:0;width:150px;height:30px">Skip navigation</a>
+<a id="sr-link" class="abs" href="/x" style="width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)"></a>
+<button id="parked-far" class="abs" style="left:-9999px;top:60px;width:40px;height:40px"><svg width="16" height="16"></svg></button>
+<button id="off" class="abs" style="left:-48px;top:20px;width:40px;height:40px"><svg width="16" height="16"></svg></button>
+<button id="edge" class="abs" style="left:-20px;top:80px;width:60px;height:40px"><svg width="16" height="16"></svg></button>
+<button id="shown" class="abs" style="left:100px;top:20px;width:40px;height:40px"><svg width="16" height="16"></svg></button>
+<main id="main" class="abs" style="left:200px;top:20px">Main content</main>
+</body>
