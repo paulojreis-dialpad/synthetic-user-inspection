@@ -48,9 +48,9 @@ steps:
     title: What the persona knows and doesn't
     intro: "The words and ideas on these screens. Offer the candidate terms from the scan a few at a time."
     fields:
-      - { id: unknown, ask: "Words or ideas they have NOT seen before or would not recognise", kind: list, recommended: true, hint: "Use the exact text as it appears on screen. Offer up to 4 candidates from the scan at a time; 1 to 6 is typical." }
+      - { id: unknown, ask: "Words or ideas they have NOT seen before or would not recognise", kind: list, recommended: true, hint: "Use the exact text as it appears on screen. Offer up to 4 candidates from the scan at a time; aim for at least 3 (a persona with none is an empty shell and the model fills the gaps with its own assumptions)." }
       - { id: wrong_ideas, ask: "Anything the persona believes it means that is different from what it means?", kind: map, optional: true, hint: "term: what the persona thinks it means" }
-      - { id: known, ask: "What they do know that helps here", kind: list, optional: true, hint: "Concepts, other products, or terms: 'departments', 'call forwarding on a mobile phone'." }
+      - { id: known, ask: "What they do know that helps here", kind: list, optional: true, hint: "Concepts, other products, or terms: 'departments', 'call forwarding on a mobile phone'. Aim for at least 3 that come from the scan or the goal." }
 
   - id: environment
     title: Where the persona uses it

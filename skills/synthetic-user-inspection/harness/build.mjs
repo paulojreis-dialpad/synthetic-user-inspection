@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate, pickWalkSizes } from './wizard-lib.mjs';
+import { readAnswers, resolve, NO_CHECK, PERSONA_DIR, patienceToDeadEnds, estimate, pickWalkSizes, personaWarnings } from './wizard-lib.mjs';
 import { SUI_HOME } from './env.mjs';
 
 const argv = process.argv.slice(2), file = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out');
@@ -54,6 +54,7 @@ if (String(a.review.save_persona) === 'yes') {
 }
 const nRuns = checks.includes('walkthrough') ? Number(a.review.runs) * walkSizes.length : 0;
 const needsLogin = !!(scan.signInNeeded || scan.humanCheck), parallel = nRuns ? Math.min(3, nRuns) : 1, est = estimate(nRuns, parallel);
-console.log(JSON.stringify({ test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, runs: nRuns, minutes: est.text, parallel, sizes, walkthrough_sizes: walkSizes, size_check_sizes: sizes, scope_capped: capped, saved_person: saved,
+const warnings = personaWarnings(raw);
+console.log(JSON.stringify({ warnings, test_dir: dir, test_file: path.join(dir, 'test.yaml'), walkthrough_runs: nRuns, runs: nRuns, minutes: est.text, parallel, sizes, walkthrough_sizes: walkSizes, size_check_sizes: sizes, scope_capped: capped, saved_person: saved,
   needs_login: needsLogin, visible_window: needsLogin ? (scan.humanCheck ? 'a browser window opens for you once to pass the site\'s human check, and again during a run if the site asks again' : 'a browser window opens for you once to sign in') : false,
   run_with: `sw batch --test ${path.join(dir, 'test.yaml')} --out <run folder>`, note: (nRuns ? `${nRuns} walkthrough runs (${a.review.runs} per size), then the size check` : 'size check only') + (capped ? `. You chose ${sizes.length} sizes: the walkthroughs run at ${walkSizes.length} of them (${walkSizes.join(', ')}) and the quick size check covers all ${sizes.length} (add --all-sizes-walk to build to walk every size)` : '') }, null, 2));
