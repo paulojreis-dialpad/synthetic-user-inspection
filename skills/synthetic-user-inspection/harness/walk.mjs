@@ -16,6 +16,7 @@ const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 
 const need = k => { const v = arg(k); if (!v) throw new Error(`missing --${k}`); return v; };
 const load = p => YAML.parse(fs.readFileSync(p, 'utf8'));
 
+const runStart = Date.now();
 const persona = load(need('persona')).persona;
 const task = load(need('task')).task;
 const adapter = arg('adapter') ? load(arg('adapter')).adapter : {};
@@ -80,6 +81,21 @@ const one = (c, url, text) => (c.urlIncludes && url.includes(c.urlIncludes)) || 
 const checkMet = (check, url, text) => !check ? false : check.all ? check.all.every(c => one(c, url, text)) : (check.any ?? [check]).some(c => one(c, url, text));
 
 // ---- run ----
+// The whole text of the page the persona ended on, up to FINAL_TEXT_MAX characters (the outcome judge reads it). Main page first, then visible frames.
+const FINAL_TEXT_MAX = 12000;
+async function readFinalText(pg, snap) {
+  try {
+    const grab = fr => fr.evaluate(() => (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim()).catch(() => '');
+    let text = await retryNav(pg, () => grab(pg.mainFrame()));
+    for (const fr of pg.frames()) {
+      if (text.length >= FINAL_TEXT_MAX) break;
+      if (fr === pg.mainFrame()) continue;
+      const t = await grab(fr); if (t) text += '\n' + t;
+    }
+    if (text) return text.slice(0, FINAL_TEXT_MAX);
+  } catch {}
+  return snap?.text?.slice(0, FINAL_TEXT_MAX) ?? null;
+}
 const allowed = new Set(adapter.safety?.allowedHosts ?? [new URL(startUrl).hostname]);
 const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s, 'i'));
 const dialogs = [], newPages = [], blockedNav = new Set();
@@ -108,13 +124,18 @@ async function showToPerson() {
 }
 { const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 
-const log = []; const memory = []; let notes = ''; let prevItems = 0, entry0note = null; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
+let stepStart = Date.now();
+const log = [];
+// Every step records how long it took, model calls included (ms), when it is added to the log.
+const pushEntry = e => { e.ms = Date.now() - stepStart; log.push(e); };
+const memory = []; let notes = ''; let prevItems = 0, entry0note = null; let deadEnds = 0, backs = 0, outcome = 'budget', netError = false, gaveUpBy = null, missStreak = 0;
 const stateHash = s => crypto.createHash('md5').update(page.url() + '|' + s.scrollY + '|' + s.items.length + '|' + s.items.map(i => i.name + '=' + i.value + '|' + (i.state || '')).join(';') + '|' + crypto.createHash('md5').update(s.text).digest('hex')).digest('hex');
 const isCheck = async () => HUMAN_CHECK.test(page.url() + ' ' + await retryNav(page, () => page.title()).catch(() => '') + ' ' + await retryNav(page, () => page.evaluate(() => document.body?.innerText?.slice(0, 600) ?? '')).catch(() => ''));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const rematch = (it, now) => now.items.filter(i => i.frame === it.frame && i.tag === it.tag && i.name === it.name && (i.role || '') === (it.role || '')).sort((a, b) => dist(a.box, it.box) - dist(b.box, it.box))[0] ?? null;
 
 for (let step = 1; step <= MAX_STEPS; step++) {
+  stepStart = Date.now();
   // Human check (captcha, "are you a robot"): never bypassed. A person handles it in a visible window; the run waits, or ends.
   if (await isCheck()) {
     if (!visible) { console.error(`HUMAN CHECK: the site is showing a check. A browser window is opening now and may take focus (${path.basename(out)}).`); try { await showToPerson(); } catch (e) { outcome = 'blocked_by_check'; log.push({ step, note: 'a human check is shown and a visible window could not be opened: ' + e.message }); break; } }
@@ -149,12 +170,13 @@ for (let step = 1; step <= MAX_STEPS; step++) {
         `RECENT HISTORY:\n${memory.slice(-4).map(m => `- step ${m.step}: ${m.did} -> ${m.result}`).join('\n') || '- none yet'}\nYOUR NOTES SO FAR: ${notes || 'none'}\n\n` +
         `The attached screenshot ./${shot} shows the part of the page the persona can currently see (the window is ${snap.viewport.w}x${snap.viewport.h}). Look at it.\n${snap.scrollAreas?.length ? 'PARTS OF THE SCREEN THAT SCROLL (content hidden until scrolled): ' + snap.scrollAreas.map(a => `"${a.label}"${a.moreBelow > 24 ? ` has about ${a.moreBelow}px more below` : ''}${a.moreAbove > 24 ? ` and ${a.moreAbove}px above` : ''}`).join('; ') + '\n' : ''}TEXT VISIBLE IN THE SCREENSHOT (the page may continue above or below):\n"""\n${snap.viewText}\n"""\n\nAnswer the questions, then choose one action.`,
     });
-  } catch (e) { entry.error = 'persona call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
+  } catch (e) { entry.error = 'persona call failed: ' + e.message; pushEntry(entry); outcome = 'error'; break; }
   entry.probe = { looking_for: p.looking_for, expects: p.expects, confidence: p.confidence, confusion: p.confusion, if_wrong: p.if_wrong };
   entry.action = p.action; entry.intention = p.intention; entry.text = p.text; notes = (p.memory_note || '').slice(0, 300);
+  if (notes) entry.memory_note = notes;
 
-  if (p.action === 'give_up') { outcome = 'gave_up'; gaveUpBy = 'chose'; log.push(entry); break; }
-  if (p.action === 'done') { outcome = !task.success_check ? 'finished' /* no automatic check: the person decided */ : checkMet(task.success_check, page.url(), snap.text) ? 'success' : 'false_finish'; log.push(entry); break; }
+  if (p.action === 'give_up') { outcome = 'gave_up'; gaveUpBy = 'chose'; pushEntry(entry); break; }
+  if (p.action === 'done') { outcome = !task.success_check ? 'finished' /* no automatic check: the person decided */ : checkMet(task.success_check, page.url(), snap.text) ? 'success' : 'false_finish'; pushEntry(entry); break; }
 
   let result = '', opened = false;
   if (p.action === 'press_key') {
@@ -169,7 +191,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   } else if (p.action === 'scroll_down' || p.action === 'scroll_up') {
     result = await scrollLikeAPerson(page, 0, (p.action === 'scroll_down' ? 1 : -1) * Math.round(snap.viewport.h * 0.8));
   } else if (p.action === 'back') {
-    backs++; if (backs > MAX_BACK) { outcome = 'gave_up'; entry.note = 'backtrack budget used up'; log.push(entry); break; }
+    backs++; if (backs > MAX_BACK) { outcome = 'gave_up'; entry.note = 'backtrack budget used up'; pushEntry(entry); break; }
     await page.goBack().catch(() => {}); result = 'went back';
   } else {
     // Controls on screen first, and not hidden under a banner or dialog, so long pages do not crowd out what is visible.
@@ -179,7 +201,7 @@ for (let step = 1; step <= MAX_STEPS; step++) {
     const items = ordered.slice(0, 250).map(i => `${i.id} | ${i.role || i.tag}${i.type ? ':' + i.type : ''} | "${i.name}"${i.near && !i.name ? ` next to the text "${i.near}"` : ''}${i.placeholder ? ` placeholder="${i.placeholder}"` : ''}${i.value ? ` value="${i.value}"` : ''}${i.state ? ` [${i.state}]` : ''} | at x=${i.box.x},y=${i.box.y} size ${i.box.w}x${i.box.h}${i.inView ? '' : ' (not in the visible window)'}`).join('\n');
     let ex;
     try { ex = await model('executor', { system: EXEC_SYSTEM, schema: EXEC_SCHEMA, images: [shot], prompt: `Action: ${p.action}${p.text ? ` with "${p.text}"` : ''}\nThe persona said: ${p.intention}\n\nVisible elements (id | kind | name | position):\n${items}` }); }
-    catch (e) { entry.error = 'executor call failed: ' + e.message; log.push(entry); outcome = 'error'; break; }
+    catch (e) { entry.error = 'executor call failed: ' + e.message; pushEntry(entry); outcome = 'error'; break; }
     entry.executor = ex;
     const it = snap.items.find(i => i.id === ex.id);
     if (!it) { result = 'no control on the screen matched that description (it may be described differently, be out of view in a panel that scrolls, or not exist); look at the screenshot again before repeating it'; entry.miss = true; }
@@ -237,23 +259,24 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   const after = await snapshotAll(page); const h2 = stateHash(after);
   const changed = h2 !== hash || opened; deadEnds = changed || entry.disabled || entry.miss ? 0 : deadEnds + 1; missStreak = entry.miss ? missStreak + 1 : 0;   // a greyed-out control is information, not a dead end
   if (blockedNav.size && toolStop === null) toolStop = step;
-  if (page.url().startsWith('chrome-error:')) { netError = true; netStreak++; if (toolStop === null) toolStop = step; entry.note = 'the browser could not load the page (network error)'; if (netStreak >= 2) { outcome = 'error'; entry.result = result; log.push(entry); break; } } else netStreak = 0;
+  if (page.url().startsWith('chrome-error:')) { netError = true; netStreak++; if (toolStop === null) toolStop = step; entry.note = 'the browser could not load the page (network error)'; if (netStreak >= 2) { outcome = 'error'; entry.result = result; pushEntry(entry); break; } } else netStreak = 0;
   entry.result = result; entry.changed = changed; if (dialogs.length) entry.dialogs = dialogs.splice(0);
   memory.push({ step, did: `${p.action}: ${p.intention}`.slice(0, 140), result: `${result}; page ${changed ? 'changed' : 'did not change'}` });
-  log.push(entry);
+  pushEntry(entry);
   if (checkMet(task.success_check, page.url(), after.text)) { outcome = 'success'; entry.note = 'success check met'; break; }
   if (missStreak >= 4) { outcome = 'gave_up'; gaveUpBy = 'no-match'; entry.note = '4 descriptions in a row matched no control on the screen'; break; }
   if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
 const finalSnap = await snapshotAll(page).catch(() => null);
 if (outcome !== 'success' && finalSnap && checkMet(task.success_check, page.url(), finalSnap.text)) outcome = outcome === 'false_finish' ? 'success_after_false_finish' : 'success';
+const finalText = await readFinalText(page, finalSnap);
 const finalUrl = page.url(); const dprNow = await retryNav(page, () => page.evaluate(() => devicePixelRatio)).catch(() => null);
 // Whatever the outcome, keep what the persona ended on: its title and a screenshot.
 const finalTitle = await retryNav(page, () => page.title()).catch(() => null);
 const finalShot = await retryNav(page, () => page.screenshot({ path: path.join(out, 'steps/final.png') })).then(() => 'steps/final.png', () => null);
 await browser.close();
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(log, null, 1));
-const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalShot, final_page_text: finalSnap?.text?.slice(0, 2500) ?? null, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
-  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString() };
+const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalShot, final_page_text: finalText, persona: persona.id, task: task.id, size: size.name, zoom, browser_engine: engine, window: log[0]?.viewport ?? null, dpr: dprNow, headless: !visible,
+  provider, model: MODEL, exec_model: EXEC_MODEL, ...(outcome !== 'success' && blockedNav.size ? { blocked_navigations: [...blockedNav] } : {}), ...(outcome !== 'success' && netError ? { net_error: true } : {}), ...(outcome !== 'success' && toolStop !== null ? { tool_stop_step: toolStop } : {}), outcome, ...(outcome === 'gave_up' ? { gave_up_by: gaveUpBy, executor_misses: log.filter(e => e.miss).length } : { executor_misses: log.filter(e => e.miss).length }), steps: log.length, cost_usd: Number(cost.toFixed(3)), tokens, started_at: new Date().toISOString(), duration_ms: Date.now() - runStart };
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(run, null, 1));
 console.log(JSON.stringify(run));

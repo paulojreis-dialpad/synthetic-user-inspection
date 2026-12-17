@@ -30,6 +30,11 @@ for (const tf of testFiles) { const tt = readT(tf);
     pid = String(pid || path.basename(f).replace(/\.ya?ml$/, '')).replace(/[^a-z0-9-]+/gi, '-'); for (let k = 2; people.some(x => x.pid === pid); k++) pid = pid.replace(/-\d+$/, '') + '-' + k;
     people.push({ pf, pid }); } }
 for (const { pf, pid } of people) for (const size of sizes) for (let r = 1; r <= (t.runs ?? 5); r++) jobs.push({ pf, pid, size, r });
+// Personas that are the same role text repeated, or that carry no known, unknown and confused items: said once, kept in the run folder. Never blocks.
+{ const { batchPersonaWarnings, personaFromFile } = await import('./wizard-lib.mjs');
+  const pw = batchPersonaWarnings(people.map(({ pf, pid }) => { let doc = null; try { doc = YAML.parse(fs.readFileSync(pf, 'utf8')); } catch {} return { ...personaFromFile(doc, pid), id: pid }; }));
+  try { fs.writeFileSync(path.join(out, 'persona-warnings.json'), JSON.stringify(pw, null, 1)); } catch {}
+  for (const w of pw.warnings) console.log('warning: ' + w); }
 const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => { o += d; for (const l of String(d).split('\n')) if (/HUMAN CHECK/.test(l)) console.log(l.trim()); }); p.on('close', c => res({ c, o })); });
 let next = 0, done = 0, resetFails = 0;
 { const { estimate } = await import('./wizard-lib.mjs'); const par = Math.max(1, Math.min(conc, jobs.length)), est = estimate(jobs.length, par);
