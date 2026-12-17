@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+Safety fix: a run on a signed-in app whose profile was not signed in typed credentials into the company SSO.
+- A sign-in page now stops a run before any model call (`blocked: sign-in required`); a landing page off the allowed hosts stops it too.
+- The tool never types into password or code fields, or any field on a sign-in page, and never types an email the author did not give. Typed text in credential fields is not stored; emails are masked in steps, results and the report.
+- Only the start host is allowed by default. `allowedHosts: ['*']` needs `allow_other_sites: yes` in the wizard.
+- `sw login` re-opens the start URL headless and prints `Signed in: yes/no/unknown` (exit 3 on no). `sw batch` runs the same check and refuses to start when it fails, and stops early when runs hit a sign-in page (exit 5).
+- Session cookies are lost when the browser profile closes; `sw login` now saves them to `sui-session.json` (mode 0600, `browser.sessionHours`, default 12) and restores them. SSO bound to the device cannot be fixed this way.
+- When more than half the runs end on a sign-in page, the report shows a "not signed in" banner, lists no issues, makes no model calls and does not open itself.
+- The model command still sees the signed-in account email; no setting hides it. `sw doctor --context` warns about it.
+
 ## 0.5.2
 
 Fix: `sw login` did nothing, silently and with exit 0, when the skill was started through a symlink (the main block compared a symlinked path with a real one); it now compares real paths, `bin/sw` resolves symlinks, and a login that cannot run says why and exits non-zero. `sw login` now also grants the local-network permission when the adapter has `browser.localDevAssets`.
