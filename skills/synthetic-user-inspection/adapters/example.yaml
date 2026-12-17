@@ -4,7 +4,8 @@ adapter:
   start: { base: "https://app.example.com", url: "/" }
   # browser:                       # only if the app needs a sign-in or shows a human check
   #   profile: "~/.synthetic-user-inspection/profiles/my-app"
-  #   headless: false              # a person signs in or passes the check once (sw login), never the tool
+  #   headless: false
+  #   sessionHours: 12             # how long cookies that a closed browser would drop (many single sign-on systems) are kept alive after sw login              # a person signs in or passes the check once (sw login), never the tool
   safety:
     allowedHosts: ["app.example.com"]        # ["*"] lets the person follow links to other sites (read-only)
     blockedClickNames: ["^delete", "^remove", "^buy", "^pay", "^send", "sign out", "log out"]   # regexes on control names
