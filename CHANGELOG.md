@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+The report says only what the data supports.
+- Outcome: the judge sees the persona's own reason for stopping, the full page text and the screenshots, must quote its evidence, and the report shows when the persona and the judge disagree. Runs that reach the goal on a different page (for example from a summary box) get their own issue.
+- Counts: every issue count is derived from the run steps with strict term rules and cross-checked against an independent count (differences are listed in the appendix); tool issues count failed steps, page checks carry no run counts, a scroll claim counts only runs that scrolled.
+- Personas: identical personas are said to be one persona repeated; `sw check`/`sw build` warn about role overrides and personas with no knowledge items.
+- Report: persona ids shown, a path summary with steps to goal and time, sections for task issues, probably the tool, wording review of other pages (collapsed) and page checks (collapsed, de-duplicated), the models and profile used, and the goal wording's overlap with page headings.
+- Page checks: names with visible text are not flagged, only really cut text is, skip links are ignored, windows clamped by the screen are detected and not captured twice.
+- Copy review quotes are checked against the page they are attached to.
+
 ## 0.3.2
 
 Fix: a walkthrough no longer crashes when the page it reads is mid-navigation and has no body yet (5 of 12 runs on a help site, in visible-window mode). A crashed walkthrough now saves its error message in run.json.

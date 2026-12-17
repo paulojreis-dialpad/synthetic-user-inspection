@@ -93,7 +93,7 @@ export default async function ({ check, run, here, tmp, fs, path }) {
   const SC = out.filter(i => i.derived === 'shortcut');
   const sc = SC[0];
   check('counts: runs that ended on another page, judged "yes", give one issue', SC.length === 1 && sc.section === 'task' && sc.theme === 'wayfinding' && sc.problem === 'confusion' && same(sc.foundBy, ['walkthrough', 'outcome']));
-  check('counts: its title says how many runs reached the goal on which page without opening which (the site name every title ends with is left off)', sc.title === '2 runs reached the goal on Search results without opening Turn on Offers & Plans');
+  check('counts: its title says how many runs reached the goal on which page without opening which (the site name every title ends with is left off)', sc.title === '2 runs reached the goal from the Quick answer on Search results without opening Turn on Offers & Plans');
   check('counts: its evidence runs are exactly that group, and its counts follow', same(sc.evidence_runs, [c1, c2]) && same(sc.counts, { runs: 2, personas: 1, steps: 0 }) && sc.runsWith === 2 && same(sc.personas, ['pC']));
   check('counts: its text is factual: the persona\'s words and the judge\'s quote, with the quote\'s verification state', /2 of 6 runs ended on “Search results”, not on “Turn on Offers & Plans”, where 4 runs ended/.test(sc.what) && /the Quick answer box shows the steps/.test(sc.what) && /Open Admin, then Plans/.test(sc.what) && /did not find this quote/.test(sc.what) && /model judging that end page said the goal was met/.test(sc.what));
   check('counts: why, the open question and the other explanations are as agreed', /summary box instead of the full article, so check that the summary matches the article/.test(sc.why) && /^When you see this box on the results page, what do you do next\?$/.test(sc.question_for_people) && sc.alternative_explanations.some(a => /stopped early/.test(a)) && sc.alternative_explanations.some(a => /judge is a model/.test(a)) && sc.alternative_explanations.some(a => /differ from the full page/.test(a)));
@@ -135,7 +135,7 @@ export default async function ({ check, run, here, tmp, fs, path }) {
   fs.writeFileSync(path.join(dir, 'issues.json'), JSON.stringify({ issues: out.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped: [], meta: {} }));
   const r1 = await run('report.mjs', [dir, '--reuse', '--no-open']);
   const html = fs.existsSync(path.join(dir, 'report.html')) ? fs.readFileSync(path.join(dir, 'report.html'), 'utf8') : '';
-  check('counts: the report builds from the folder, with the end page issue among the task issues' + (r1.c ? ': ' + r1.o.slice(-300) : ''), r1.c === 0 && /2 runs reached the goal on Search results without opening Turn on Offers &amp; Plans/.test(html));
+  check('counts: the report builds from the folder, with the end page issue among the task issues' + (r1.c ? ': ' + r1.o.slice(-300) : ''), r1.c === 0 && /2 runs reached the goal from the Quick answer on Search results without opening Turn on Offers &amp; Plans/.test(html));
   const checked = out.filter(i => i.count_check && i.count_check.independent !== null), differ = checked.filter(i => !i.count_check.ok);
   const line = (html.match(/Counts cross-checked against the run steps: ([^<]*)</) || [])[1] || '';
   check('counts: the appendix says how many issues were checked and how many differ, and names them', line.startsWith(`${checked.length} issues checked, ${differ.length} differ (`) && /tool: link miss/.test(line) && differ.length >= 2);

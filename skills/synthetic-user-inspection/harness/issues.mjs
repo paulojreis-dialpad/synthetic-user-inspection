@@ -275,12 +275,18 @@ export function applyEvidence(issue, ctx) {
   } else if (failedEvidence) pool = counted = all.filter(h => failedStep(h.s));
   else if (doubt) { pool = all.filter(h => h.cited || isDoubt(h.s)); const clean = pool.filter(h => !h.tool); counted = !issue.tool_limit_suspected && clean.length ? clean : pool; }
   else pool = counted = all.filter(h => !failedStep(h.s));
-  const ids = runs.length ? runs.filter(r => counted.some(h => h.run === r.id)).map(r => r.id) : [...new Set(counted.map(h => h.run))];
+  let ids = runs.length ? runs.filter(r => counted.some(h => h.run === r.id)).map(r => r.id) : [...new Set(counted.map(h => h.run))];
+  const scrollClaim = /\bscroll/i.test(`${issue.title} ${issue.what}`) && runs.length > 0;
+  if (scrollClaim) {
+    const before = ids.length;
+    ids = ids.filter(id => (byId.get(id)?.steps || []).some(s => /^scroll/.test(String(s.action || ''))));
+    issue.scroll_note = before > ids.length ? `Only ${ids.length} of ${before} runs that mention this scrolled; the others only noted the content was below the fold.` : null;
+  }
   const pidOf = id => byId.get(id)?.pid ?? String(id).split('__')[0];
   issue.evidence_runs = ids;
   issue.personas = [...new Set(ids.map(pidOf))];
   issue.runsWith = ids.length;
-  issue.counts = { runs: ids.length, personas: issue.personas.length, steps: counted.filter(h => h.step != null).length };
+  issue.counts = { runs: ids.length, personas: issue.personas.length, steps: counted.filter(h => h.step != null && ids.includes(h.run)).length };
   issue.sizes = ids.length ? [...new Set(ids.map(id => byId.get(id)?.size ?? ev.find(c => (c.runs || []).includes(id))?.sizes?.[0]).filter(Boolean))] : sizesOfCited;
   // 3. the cause: what happened at the step where the issue occurs, per run (its first counted step); one key only when every counted run has the same one
   const keys = {};
@@ -290,6 +296,7 @@ export function applyEvidence(issue, ctx) {
   issue.cause_key = ids.length && distinct.size === 1 && !distinct.has(null) ? [...distinct][0] : null;
   // 4. say what was left out: a doubt the tool may have spoiled
   const alt = (issue.alternative_explanations || []).filter(a => !String(a).startsWith(TOOL_NOTE) && !String(a).startsWith(COUNT_NOTE));
+  if (issue.scroll_note) alt.push(issue.scroll_note);
   if (counted.length < pool.length) { const spoiled = pool.filter(h => h.tool), lost = new Set(spoiled.map(h => h.run)); alt.push(`${TOOL_NOTE} (${spoiled.length} of ${pool.length} matching steps, in ${lost.size} run${lost.size === 1 ? '' : 's'}) may reflect a limit of the tool and not a doubt about the app, so they are not counted here.`); }
   if (issue.alternative_explanations || alt.length) issue.alternative_explanations = alt;
   // 5. where it was visited, for the wording findings: every run that was on one of the issue's pages (null when the issue has no page)
@@ -335,7 +342,9 @@ export function shortcutIssues(existing, ctx) {
     const box = /\b(box|summary|snippet|quick answer|ai answer)\b/i.test([...said, g.why, g.quote].join(' '));
     const personas = [...new Set(ids.map(id => byId.get(id)?.pid ?? String(id).split('__')[0]))];
     const reached = g.met === 'partly' ? 'partly reached the goal' : 'reached the goal';
-    const title = !yes ? `${runWord(n)} ended on ${here} without the steps` : opened ? `${runWord(n)} ${reached} on ${here}, ${n - opened} of them without opening ${mainName}` : `${runWord(n)} ${reached} on ${here} without opening ${mainName}`;
+    const widget = (([...said, g.why, g.quote].join(' ').match(/\b(quick answer|ai summary|ai answer|summary box|answer box|featured snippet|ai suggestion)\b/i) || [])[1] || '').replace(/^./, c => c.toUpperCase());
+    const via = yes && widget ? ` from the ${widget}` : '';
+    const title = !yes ? `${runWord(n)} ended on ${here} without the steps` : opened ? `${runWord(n)} ${reached}${via} on ${here}, ${n - opened} of them without opening ${mainName}` : `${runWord(n)} ${reached}${via} on ${here} without opening ${mainName}`;
     const stopped = said.length ? ` When it stopped, the synthetic persona said: “${clip(said[0], 200)}”${said[1] ? ` (another run: “${clip(said[1], 200)}”)` : ''}.` : '';
     out.push({
       title,
@@ -370,6 +379,7 @@ export function countCheck(issue, ctx) {
     if (!terms.length) return { ok: true, independent: null, note: 'No evidence terms, so the cited findings were counted and there is nothing independent to compare.' };
     const longest = [...terms].sort((a, b) => squash(b).length - squash(a).length)[0], t = squash(longest).trim(), by = issue.foundBy || [], doubt = issue.evidence_kind === 'doubt' || (by.includes('copy review') && !by.includes('walkthrough'));
     independent = runs.filter(r => r.steps.some(s => stepText(s).includes(' ' + t) && (!doubt || isDoubt(s)))).length;
+    if (/\bscroll/i.test(`${issue.title} ${issue.what}`)) independent = runs.filter(r => r.steps.some(s => /^scroll/.test(String(s.action || '')))).length;
     what = `runs with a step ${doubt ? 'where the persona doubted and that ' : ''}says “${longest}”`;
   }
   const d = Math.abs(reported - independent), ok = !(d > 1 || d > Math.max(reported, independent) / 2);
