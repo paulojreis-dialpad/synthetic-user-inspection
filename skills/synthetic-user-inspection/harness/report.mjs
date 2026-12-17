@@ -5,6 +5,9 @@
 // screens by size (each distinct window once), appendix (how it was produced). Pictures are shrunk and embedded once.
 // "What the synthetic personas did" (after the paths) is built from the run steps by signals.mjs, which also writes signals.json.
 // Pure helpers (persona sameness, paths, flags, window sizes, goal words) are in report-lib.mjs.
+// Safety: when most runs ended on a sign-in page the folder was run without a signed-in session. The report then lists no issues and no verdicts, says so at the top,
+// makes no model call and does not open itself. In a mixed folder the runs that stopped at a sign-in page are left out of the counts, the end pages and the issues.
+// Every email address is masked (safety.mjs) in the page and in the JSON this file writes.
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
@@ -13,14 +16,18 @@ import { describeLocalAssets } from './localassets.mjs';
 import { pickProvider, modelFor, ask } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, pageChecks, stepMark, flagBox, cropRect, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
-import { computeSignals } from './signals.mjs';
+import { signalsFromRuns, loadRuns } from './signals.mjs';
+import { signInState, signInAdvice } from './outcome.mjs';
+import { redactText, deepRedact, isCredentialField, IDP_HOST } from './safety.mjs';
 import { presets, isPrivateHost, launchChromium } from './lib.mjs';
 import { personaInfo, samenessNote, personaGroups, pathLabels, groupPaths, effortStats, shortestPath, fmtMs, distinctFlags, windowGroups, windowNote, goalOverlap, headingLines, joinList, rankWithoutPersonas, sortIssues, runsOf } from './report-lib.mjs';
 
 const args = process.argv.slice(2);
 const runDir = path.resolve(args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--provider') || '.');
 const reuse = args.includes('--reuse');
-const noModel = args.includes('--no-model') || reuse;
+// Which runs ended on a sign-in page (see outcome.mjs). A folder that is mostly signed out gets no model call at all.
+const signIn = signInState(runDir), notSignedIn = signIn.notSignedIn;
+const noModel = args.includes('--no-model') || reuse || notSignedIn;
 const pi = args.indexOf('--provider');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const readYaml = f => { try { return YAML.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -33,7 +40,13 @@ const persona = people[0] || null;
 const pinfo = personaInfo(people);
 const adapter = readYaml(path.join(runDir, 'inputs/adapter.yaml'))?.adapter || null;
 const checks = test.checks || ['sizes', 'copy', 'walkthrough'];
-const results = readJson(path.join(runDir, 'results.json'), []);
+const allResults = readJson(path.join(runDir, 'results.json'), []);
+const ridOf = r => `${r.pid}__${r.size}__r${r.r}`;
+// Text typed into a password, code or username field is never shown, whatever an older run folder stored: the steps are masked before anything is counted from them.
+const CRED = '[credential, not stored]';
+const cleanRun = x => ({ ...x, steps: (x.steps || []).map(s => s?.typed != null && s.typed !== CRED && isCredentialField({ ...s.target }) ? { ...s, typed: CRED, ...(s.text != null ? { text: CRED } : {}) } : s) });
+// `results` are the runs that count: not the ones that stopped at a sign-in page (or were blocked). allResults is every run, for the runs table and the tool problems.
+const results = notSignedIn ? [] : allResults.filter(r => !signIn.ids.has(ridOf(r)));
 const grid = readJson(path.join(runDir, 'sweep/size-grid.json'), []);
 const problems = [];   // about the tool, not the app
 
@@ -44,15 +57,17 @@ if (!noModel && (checks.includes('copy') || results.length)) { try { provider = 
 if (provider && checks.includes('copy') && grid.length && !fs.existsSync(path.join(runDir, 'copy.json'))) {
   try { await copyReview(runDir, { provider, model: modelFor(provider, test.model, 'review'), unknown: [...new Set(people.flatMap(p => p.knowledge?.unknown || []))] }); }
   catch (e) { problems.push('The wording review failed: ' + e.message); }
+  try { const f = path.join(runDir, 'copy.json'); if (fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(deepRedact(readJson(f, null)), null, 1)); } catch {}
 }
 
 // 2. candidates, then merge and prune
-const candidates = collect(runDir);
+const candidates = notSignedIn ? Object.assign([], { ctx: { runs: [], startUrl: null, outcome: null } }) : collect(runDir, { skip: signIn.ids });
+candidates.ctx.runs = candidates.ctx.runs.map(cleanRun);
 if (candidates.cut) problems.push(`${candidates.cut} minor stumbles were left out before merging (at most 5 per run are kept).`);
 const byId = Object.fromEntries(candidates.map(c => [c.id, c]));
 let issues = [], dropped = [], usedModel = false;
-const saved = reuse ? readJson(path.join(runDir, 'issues.json'), null) : null;
-if (reuse && !saved?.issues) { console.error('--reuse needs an issues.json in the run folder (run sw report once without it).'); process.exit(1); }
+const saved = reuse && !notSignedIn ? readJson(path.join(runDir, 'issues.json'), null) : null;
+if (reuse && !notSignedIn && !saved?.issues) { console.error('--reuse needs an issues.json in the run folder (run sw report once without it).'); process.exit(1); }
 if (saved) {
   dropped = saved.dropped || []; usedModel = true;
   issues = saved.issues.map(i => { const ev = (i.evidence || []).map(id => byId[id]).filter(Boolean); return { ...i, evidenceCandidates: ev, shotCandidate: i.noShot ? { id: 'none' } : (byId[i.screenshot_from] || ev.find(e => e.shot) || ev[0]) }; }).filter(i => i.evidenceCandidates.length);
@@ -63,15 +78,17 @@ if (saved) {
     issues = (r.issues || []).map(i => { const ev = (i.evidence || []).map(id => byId[id]).filter(Boolean); return { ...i, evidenceCandidates: ev, shotCandidate: byId[i.screenshot_from] || ev.find(e => e.shot) || ev[0] }; }).filter(i => i.evidenceCandidates.length);
   } catch (e) { problems.push('Merging the findings with a model failed (' + e.message + '); showing the raw code findings instead.'); }
 }
-if (!usedModel) issues = fromFlagsOnly(candidates);
+if (!usedModel) issues = notSignedIn ? [] : fromFlagsOnly(candidates);
 const totalRuns = results.length;
-// sorts into sections; only the task issues get a priority band
-const sectionBefore = new Map(issues.map(i => [i, i.section]));
-order(issues, totalRuns, candidates.ctx);
-// a section that this version of order() does not know (the wording review of other pages) is kept as it was saved
-for (const i of issues) if (sectionBefore.get(i) === 'wording_other' && i.section === 'task') { i.section = 'wording_other'; i.rank = null; i.band = null; }
-// "repeated across personas" means nothing when the personas are the same one: rank by runs and sizes instead
-if (!pinfo.distinct) rankWithoutPersonas(issues); else sortIssues(issues);
+if (!notSignedIn) {
+  // sorts into sections; only the task issues get a priority band
+  const sectionBefore = new Map(issues.map(i => [i, i.section]));
+  order(issues, totalRuns, candidates.ctx);
+  // a section that this version of order() does not know (the wording review of other pages) is kept as it was saved
+  for (const i of issues) if (sectionBefore.get(i) === 'wording_other' && i.section === 'task') { i.section = 'wording_other'; i.rank = null; i.band = null; }
+  // "repeated across personas" means nothing when the personas are the same one: rank by runs and sizes instead
+  if (!pinfo.distinct) rankWithoutPersonas(issues); else sortIssues(issues);
+}
 const nPeople = new Set(results.map(r => r.pid)).size;
 // 2b. Does the chosen screenshot actually show the issue? Look at the issue's screenshots together and keep the one that does; show none if none does.
 const SHOT_SCHEMA = { type: 'object', additionalProperties: false, properties: { best: { type: 'integer' }, reason: { type: 'string' } }, required: ['best', 'reason'] };
@@ -93,7 +110,7 @@ if (provider && usedModel && !saved) {
 }
 // which model merged the findings and reviewed the wording (kept so a rebuild with --reuse can still say it)
 const meta = saved?.meta || { provider: provider || null, review_model: provider ? modelFor(provider, test.model, 'review') : null, copy_review_model: provider && checks.includes('copy') ? modelFor(provider, test.model, 'review') : null };
-if (!saved) fs.writeFileSync(path.join(runDir, 'issues.json'), JSON.stringify({ issues: issues.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped, meta }, null, 1));
+if (!saved && !notSignedIn) fs.writeFileSync(path.join(runDir, 'issues.json'), JSON.stringify(deepRedact({ issues: issues.map(({ evidenceCandidates, shotCandidate, ...i }) => ({ ...i, evidence: evidenceCandidates.map(c => c.id) })), dropped, meta }), null, 1));
 
 // 3. render
 const rid = r => `${r.pid}__${r.size}__r${r.r}`;
@@ -269,7 +286,7 @@ const checksHtml = pageEntries.map((k, n) => {
 }).join('');
 
 // Where the runs ended: from outcome.json (a model judged each distinct end page) or, without it, from what each run recorded.
-const outcomeFile = readJson(path.join(runDir, 'outcome.json'), null);
+const outcomeFile = (o => !o || notSignedIn ? null : !signIn.ids.size || !Array.isArray(o.groups) ? o : { ...o, groups: o.groups.map(g => { const runs = (g.runs || []).filter(x => !signIn.ids.has(x)); return { ...g, runs, count: runs.length }; }).filter(g => g.runs.length) })(readJson(path.join(runDir, 'outcome.json'), null));
 const judged = !!outcomeFile?.groups?.length;
 const goal = outcomeFile?.goal || readYaml(path.join(runDir, 'inputs/task.yaml'))?.task?.goal || '';
 const noEnd = ['error', 'blocked_by_check'];
@@ -363,7 +380,7 @@ const outcomeHtml = results.length ? `<section class="part" id="outcome"><h2>Whe
 ${groups.length ? `<div class="scroll"><table class="outcome"><thead><tr><th scope="col">End page</th><th scope="col">Runs</th><th scope="col">Goal met? <span class="dim">${judged ? '(judged by a model, not verified)' : '(not judged)'}</span></th><th scope="col">Final screen</th></tr></thead><tbody>${outcomeRows.join('')}</tbody></table></div>` : '<p class="dim">No run recorded an end page.</p>'}${pathsHtml}</section>` : '';
 
 // ---- what the synthetic personas did: signals from the run steps (signals.mjs), not from what the personas said about themselves ----
-const signals = results.length ? computeSignals(runDir) : null;
+const signals = results.length ? (() => { const sig = signalsFromRuns(loadRuns(runDir).filter(x => !signIn.ids.has(x.id)).map(cleanRun)); try { fs.writeFileSync(path.join(runDir, 'signals.json'), JSON.stringify(deepRedact(sig), null, 1)); } catch {} return sig; })() : null;
 const signalsHtml = (() => {
   if (!signals?.runs?.length) return '';
   const S = signals.summary, N = S.runs, w = (n, a) => `${n} ${a}${n === 1 ? '' : 's'}`;
@@ -412,21 +429,25 @@ const sheet = screens.map((sc, si) => {
 }).join('');
 
 // ---- how the personas fared ----
-const runsTable = results.length ? `<div class="scroll"><table><thead><tr><th>Persona</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th></tr></thead><tbody>${results.map(r => `<tr><td>${whoHtml(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="dim">No walkthrough runs in this report.</p>';
-for (const r of results) { if (r.outcome === 'error' && runJson(rid(r)).tool_stop_step == null) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) was stopped by a human check and was not completed.`); }
-for (const r of results) { const rj = runJson(rid(r)); if (rj.blocked_navigations?.length) {
-  const hosts = rj.blocked_navigations, local = hosts.filter(h => isPrivateHost(h) || !/^[\w.-]+$/.test(h));
+const endedOn = r => signIn.signInIds.has(ridOf(r)) ? `a sign-in page${signIn.runHost.get(ridOf(r)) ? ` (${esc(signIn.runHost.get(ridOf(r)))})` : ''}` : signIn.ids.has(ridOf(r)) ? 'blocked' : '';
+const runsTable = allResults.length ? `<div class="scroll"><table><thead><tr><th>Persona</th><th>Size</th><th>Run</th><th>Outcome</th><th>Steps</th>${signIn.ids.size ? '<th>Stopped at</th>' : ''}</tr></thead><tbody>${allResults.map(r => `<tr><td>${whoHtml(r.pid)}</td><td>${esc(r.size)}</td><td>${r.r}</td><td>${esc(r.outcome)}</td><td>${r.steps ?? ''}</td>${signIn.ids.size ? `<td>${endedOn(r) || '<span class="dim">no</span>'}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="dim">No walkthrough runs in this report.</p>';
+for (const r of allResults) { if (r.outcome === 'error' && runJson(rid(r)).tool_stop_step == null) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended with a tool error: ${r.error || 'see its run folder'}.`); if (r.outcome === 'blocked_by_check') problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) was stopped by a human check and was not completed.`); }
+for (const r of allResults) { const rj = runJson(rid(r)); if (rj.blocked_navigations?.length) {
+  // a sign-in redirect that the tool refused to follow is the banner's business, and the advice below (add the host) would be wrong for it
+  const hosts = signIn.signInIds.has(rid(r)) ? rj.blocked_navigations.filter(h => !IDP_HOST.test(String(h))) : rj.blocked_navigations;
+  if (!hosts.length) continue;
+  const local = hosts.filter(h => isPrivateHost(h) || !/^[\w.-]+$/.test(h));
   problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) tried to open ${hosts.join(', ')} and the tool blocked it, so what happened next says nothing about the app. ` + (local.length ? `${local.join(', ')} is on the local network or is not a web page; the tool blocks that unless the adapter lists the host by name in allowedHosts.` : `The adapter's allowedHosts did not include it; add it, or use ["*"] to follow links to any web site.`)); } }
-for (const r of results) { if (runJson(rid(r)).net_error) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
+for (const r of allResults) { if (runJson(rid(r)).net_error) problems.push(`Persona ${r.pid} at ${r.size} (run #${r.r}) ended on a browser error page (a network failure), so it says nothing about the app.`); }
 for (const c of grid.filter(c => c.error)) problems.push(`Screen "${c.screen}" could not be loaded at ${c.size}: ${c.error}.`);
-for (const sz of [...new Set(results.map(r => r.size))]) { const want = presets.presets[sz]; const rj = results.filter(r => r.size === sz).map(r => runJson(rid(r))).find(x => x.window); if (want && rj && (Math.abs(rj.window.w - want.width) > want.width * 0.05 || Math.abs(rj.window.h - want.height) > want.height * 0.15)) problems.push(`Size "${sz}" was meant to be ${want.width}x${want.height} but the browser window was ${rj.window.w}x${rj.window.h}, so its results describe that window instead.`); }
+for (const sz of [...new Set(allResults.map(r => r.size))]) { const want = presets.presets[sz]; const rj = allResults.filter(r => r.size === sz).map(r => runJson(rid(r))).find(x => x.window); if (want && rj && (Math.abs(rj.window.w - want.width) > want.width * 0.05 || Math.abs(rj.window.h - want.height) > want.height * 0.15)) problems.push(`Size "${sz}" was meant to be ${want.width}x${want.height} but the browser window was ${rj.window.w}x${rj.window.h}, so its results describe that window instead.`); }
 for (const n of windowNotes) problems.push(`Size check: ${n}`);
-const cost = results.reduce((a, r) => a + (r.cost_usd || 0), 0);
+const cost = allResults.reduce((a, r) => a + (r.cost_usd || 0), 0);
 // Banners and pop-ups the tool cleared before looking, so the screens above are shown without them.
 const clears = new Map();
 const addClear = d => { const k = `${d.kind}: ${d.label}`; clears.set(k, (clears.get(k) || 0) + 1); };
 for (const c of grid) (c.dismissed || []).forEach(addClear);
-for (const r of results) for (const st of stepsOf(rid(r))) (st.dismissed || []).forEach(addClear);
+for (const r of allResults) for (const st of stepsOf(rid(r))) (st.dismissed || []).forEach(addClear);
 const clearsHtml = clears.size ? '<ul>' + [...clears.entries()].map(([k, n]) => `<li>${esc(k)}, clicked ${n} time${n > 1 ? 's' : ''}</li>`).join('') + '</ul><p class="dim">Cookie banners get "reject" or "necessary only" where offered, otherwise "accept". These were cleared automatically so they would not block the checks; a banner that covers the page is a design question in its own right.</p>' : '<p class="dim">None.</p>';
 const onePerson = ({ ids, persona }) => `<p>${ids.map(x => `<b>${esc(x)}</b>`).join(', ')}${ids.length > 1 ? ' <span class="dim">(the same description; only the id differs)</span>' : ''}<br>${esc(persona.role)}<br>${esc(persona.context?.familiarity || '')}. ${esc(persona.context?.situation || '')}</p><p>Does not know: ${esc((persona.knowledge?.unknown || []).join(', ') || 'nothing listed')}. Knows: ${esc((persona.knowledge?.known || []).join(', ') || 'nothing listed')}. Confused by: ${esc(Object.keys(persona.knowledge?.confused || {}).join(', ') || 'nothing listed')}.</p>`;
 const personaHtml = people.length ? (pinfo.sameRole ? `<p><b>${esc(samenessNote(pinfo, totalRuns))}</b></p>` : '') + personaGroups(people).map(onePerson).join('<hr>') + '<p class="dim">Everything about these synthetic personas is the test author\'s assumption, not data about real users.</p>' : '<p class="dim">No persona (size and wording checks only).</p>';
@@ -439,7 +460,7 @@ const peopleTable = (() => { const ps = [...new Set(results.map(r => r.pid))], s
 
 // ---- how this was produced: models, window, profile, repeats, goal wording ----
 const uniq = a => [...new Set(a.filter(x => x != null && x !== ''))];
-const runJs = results.map(r => runJson(rid(r)));
+const runJs = allResults.map(r => runJson(rid(r)));
 {
   const laRuns = runJs.filter(j => j.local_assets?.blocking), laCells = grid.filter(c => c.localAssets?.blocking), on = !!adapter?.browser?.localDevAssets;
   if (laRuns.length) problems.push(`${describeLocalAssets(laRuns[0].local_assets, { localDevAssets: on })} (Seen in ${laRuns.length} of ${runJs.length} walkthroughs.)`);
@@ -452,26 +473,26 @@ const usedProfile = !!adapter?.browser?.profile || runJs.some(j => /saved profil
 const answerGroups = judged && groups.some(g => g.met === 'yes') ? groups.filter(g => g.met === 'yes') : groups;
 const goalHeads = answerGroups.flatMap(g => [gTitle(g), titleFromUrl(g.url), ...headingLines(runJson(g.runs[0] || '').final_page_text)]);
 const overlap = goal ? goalOverlap(goal, goalHeads) : [];
-const goalLine = !goal ? 'No goal text was found in this folder.' : !answerGroups.length ? 'No end page was recorded, so the goal wording could not be compared with one.' : overlap.length
+const goalLine = notSignedIn ? 'Not compared: the runs stopped at a sign-in page and never reached the app.' : !goal ? 'No goal text was found in this folder.' : !answerGroups.length ? 'No end page was recorded, so the goal wording could not be compared with one.' : overlap.length
   ? `The goal shares these words with the ${judged && groups.some(g => g.met === 'yes') ? 'answer page' : 'end page'}${answerGroups.length > 1 ? 's' : ''}: ${esc(overlap.join(', '))}. A goal that echoes the page's own titles and headings makes the page easier to find, so a smooth run says less. <span class="dim">(Plain word overlap, no model; headings are read from the saved page text, so a menu item can slip in.)</span>`
   : 'The goal shares no words with the titles or headings of the end pages (plain word overlap, no model).';
-const rep_ = test.runs || Math.max(0, ...results.map(r => r.r || 0));
+const rep_ = test.runs || Math.max(0, ...allResults.map(r => r.r || 0));
 const checkedCounts = issues.filter(i => i.count_check && i.count_check.independent != null), differCounts = checkedCounts.filter(i => !i.count_check.ok);
 const crossCheckLine = `Counts cross-checked against the run steps: ${checkedCounts.length} issue${checkedCounts.length === 1 ? '' : 's'} checked, ${differCounts.length} differ${differCounts.length ? ` (${differCounts.map(i => `“${esc(trunc(i.title, 60))}”: ${i.counts?.runs ?? 0} reported, ${i.count_check.independent} found`).join('; ')})` : ''}.`;
 const howHtml = `<ul class="how">
 <li><b>Synthetic persona</b> (decides what to do): model ${listOr(uniq(runJs.map(j => j.model)), 'not recorded')}${uniq(runJs.map(j => j.provider)).length ? ` via ${listOr(uniq(runJs.map(j => j.provider)), '')}` : ''}.</li>
 <li><b>Control picking</b> (turns “click the blue link” into a click on a control): model ${listOr(uniq(runJs.map(j => j.exec_model)), 'not recorded')}. A smaller model than the persona's, so a failed click may be its mistake and not the site's.</li>
-<li><b>End-page judge</b>: ${judged ? (outcomeFile.judge?.model ? `model ${esc(outcomeFile.judge.model)}${outcomeFile.judge.provider ? ` via ${esc(outcomeFile.judge.provider)}` : ''}; it read the page text and one screenshot per end page` : 'a model; which one is not recorded in outcome.json') : 'none ran (no outcome.json)'}.</li>
-<li><b>Merging findings and wording review</b>: ${meta.review_model || meta.copy_review_model ? `model ${listOr(uniq([meta.review_model, meta.copy_review_model]), '')}${meta.provider ? ` via ${esc(meta.provider)}` : ''}` : usedModel ? 'a model; which one is not recorded in this folder' : 'no model (findings come straight from the code checks)'}.</li>
+<li><b>End-page judge</b>: ${judged ? (outcomeFile.judge?.model ? `model ${esc(outcomeFile.judge.model)}${outcomeFile.judge.provider ? ` via ${esc(outcomeFile.judge.provider)}` : ''}; it read the page text and one screenshot per end page` : 'a model; which one is not recorded in outcome.json') : notSignedIn ? 'none ran (the session was not signed in)' : 'none ran (no outcome.json)'}.</li>
+<li><b>Merging findings and wording review</b>: ${notSignedIn ? 'none ran (the session was not signed in)' : meta.review_model || meta.copy_review_model ? `model ${listOr(uniq([meta.review_model, meta.copy_review_model]), '')}${meta.provider ? ` via ${esc(meta.provider)}` : ''}` : usedModel ? 'a model; which one is not recorded in this folder' : 'no model (findings come straight from the code checks)'}.</li>
 <li><b>Browser</b>: ${(() => { const h = uniq(runJs.map(j => j.headless)); return h.length === 0 ? 'not recorded' : h.length > 1 ? 'some runs in a visible window, some headless' : h[0] ? 'headless (no visible window)' : 'a visible window'; })()}${runJs.find(j => j.browser_engine)?.browser_engine ? `; engine ${esc(runJs.find(j => j.browser_engine).browser_engine)}` : ''}.</li>
 <li><b>Saved browser profile</b>: ${usedProfile ? `yes${profileName ? ` (${esc(profileName)})` : ''}. The site may have treated the persona as a returning visitor, with whatever sign-in, cookies or settings that profile holds.` : 'no; each run started from a fresh browser.'}</li>
-<li><b>Repeats</b>: ${rep_ ? `${rep_} per persona and size` : 'not recorded'}; ${results.length} run${results.length === 1 ? '' : 's'} in all.${pinfo.sameRole ? ` ${esc(samenessNote(pinfo, results.length))}` : ''}</li>
+<li><b>Repeats</b>: ${rep_ ? `${rep_} per persona and size` : 'not recorded'}; ${allResults.length} run${allResults.length === 1 ? '' : 's'} in all.${pinfo.sameRole ? ` ${esc(samenessNote(pinfo, allResults.length))}` : ''}${signIn.ids.size ? ` ${signIn.ids.size} of them stopped at a sign-in page or were blocked and are left out of the counts.` : ''}</li>
 <li><b>Goal wording</b>: ${goalLine}</li>
 <li>${crossCheckLine}</li></ul>`;
 
 // Lint: a screenshot that is almost blank (a loading splash, an empty page) is flagged, whatever picked it.
 const thin = rel => { try { const b = fs.readFileSync(path.join(runDir, rel)); const w = b.readUInt32BE(16), h = b.readUInt32BE(20); return b.length / (w * h) < 0.012; } catch { return false; } };
-const suspectCells = grid.filter(c => !c.error && (thin('sweep/' + c.shot) || ((c.controlNames || []).length < 3 && (c.text || '').length < 200)));
+const suspectCells = notSignedIn ? [] : grid.filter(c => !c.error && (thin('sweep/' + c.shot) || ((c.controlNames || []).length < 3 && (c.text || '').length < 200)));
 for (const c of suspectCells) problems.push(`The screenshot of "${c.screen}" at ${c.size} looks almost blank (a loading screen?); do not trust the flags or findings drawn from it.`);
 for (const rel of images.keys()) if (!rel.startsWith('sweep/') && thin(rel)) problems.push(`A screenshot shown in this report (${rel}) looks almost blank (a loading screen?).`);
 const lintBanner = grid.length && suspectCells.length / grid.filter(c => !c.error).length > 0.5 ? '<div class="banner alert"><b>Check the screenshots before using this report.</b> More than half of the size-check screens look blank or like a loading screen.</div>' : '';
@@ -508,7 +529,25 @@ const css = [...images.entries()].map(([rel, e]) => { const s = shrunk.get(rel) 
 const title = esc(adapter?.start?.base || test.base || path.basename(runDir));
 const bandCounts = []; for (const i of taskIssues) { const last = bandCounts[bandCounts.length - 1]; if (last && last.band === i.band) last.n++; else bandCounts.push({ band: i.band, n: 1 }); }
 const summary = taskIssues.length ? `${taskIssues.length} issue${taskIssues.length > 1 ? 's' : ''}: ${bandCounts.map(b => `${b.n} ${esc(b.band.toLowerCase())}`).join(', ')}.` : '';
-const nav = [outcomeHtml && ['outcome', 'Where the runs ended'], pathsHtml && ['paths', 'How the runs got there'], signalsHtml && ['signals', 'What the synthetic personas did'], ['issues', 'Task issues'], toolHtml && ['tool', 'Probably the tool'], wordingHtml && ['wording', 'Wording review of other pages'], checksHtml && ['pagechecks', 'Page checks'], results.length && ['people', 'How the synthetic personas fared'], ['screens', 'Screens by size'], ['appendix', 'Appendix']].filter(Boolean);
+const nav = notSignedIn ? [['not-signed-in', 'Not signed in'], ['appendix', 'Appendix']] : [outcomeHtml && ['outcome', 'Where the runs ended'], pathsHtml && ['paths', 'How the runs got there'], signalsHtml && ['signals', 'What the synthetic personas did'], ['issues', 'Task issues'], toolHtml && ['tool', 'Probably the tool'], wordingHtml && ['wording', 'Wording review of other pages'], checksHtml && ['pagechecks', 'Page checks'], results.length && ['people', 'How the synthetic personas fared'], ['screens', 'Screens by size'], ['appendix', 'Appendix']].filter(Boolean);
+// ---- a folder that was run without a signed-in session: say so first, list nothing about the app ----
+const plural_ = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const stoppedAt = signIn.hosts.length ? ` Where they stopped: ${signIn.hosts.map(([h, n]) => `${h} (${plural_(n, 'run')})`).join(', ')}.` : '';
+const notSignedBanner = notSignedIn ? `<div class="banner alert" id="not-signed-in"><p><b>The session was not signed in.</b> The synthetic personas stopped at a sign-in page, so nothing below is about the app you meant to test.</p>
+<p>${signIn.stopped} of ${signIn.considered} runs stopped at a sign-in page.${esc(stoppedAt)}${allResults.length > signIn.considered ? ` ${plural_(allResults.length - signIn.considered, 'other run')} ended in a tool error or a human check.` : ''}${signIn.startHost ? ` The app is at ${esc(signIn.startHost)}.` : ''}</p>${signIn.detail ? `<p class="dim">${esc(signIn.detail)}</p>` : ''}
+<p><b>${esc(signInAdvice)}</b></p></div>` : '';
+const someSignedOut = signIn.mixed ? `<div class="banner" id="some-signed-out"><b>${signIn.stopped} of ${signIn.considered} runs stopped at a sign-in page; those runs say nothing about the app.</b> They are left out of the counts, the end pages and the issues below, and are still listed in the runs table in the appendix.${esc(stoppedAt)} ${esc(signInAdvice)}</div>` : '';
+const withheld = (id, h, why) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">Not shown: ${why}</p></section>`;
+const WITHHELD = [
+  ['outcome', 'Where the runs ended', 'where the runs ended says nothing about the app. No page was judged against the goal and no model was called.'],
+  ['signals', 'What the synthetic personas did', 'what the synthetic personas did on a sign-in page says nothing about the app.'],
+  ['issues', 'Task issues', 'a sign-in page cannot show a task issue. No issues are listed, and no model was asked to merge or rank any.'],
+  ['tool', 'Probably the tool, not the site', 'no run reached the app, so there is nothing to tell apart from a problem with the tool.'],
+  ['wording', 'Wording review of other pages', 'the wording review would read sign-in pages, not the app, so it was not run.'],
+  ['pagechecks', 'Page checks, not about the task', 'the size check could only have looked at sign-in pages, so no flag is listed.'],
+  ['people', 'How the synthetic personas fared', 'the outcome of a run that stopped at a sign-in page says nothing about the app. Every run is in the runs table in the appendix.'],
+  ['screens', 'Screens by size', 'the screenshots would show sign-in pages, not the app.']];
+
 const section = (id, h, lead, body) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">${lead}</p>${body}</section>`;
 // a section that starts folded: the heading and a one-line summary show, the entries open on request
 const folded = (id, h, lead, summ, body) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">${lead}</p><details class="fold"><summary>${summ}</summary>${body}</details></section>`;
@@ -518,10 +557,10 @@ const SIZE = '@@FILE_SIZE@@';
 const fileNote = () => { const n = images.size; return `<details><summary>This file (${SIZE})</summary><p>${n} screenshot${n === 1 ? '' : 's'} embedded, each once, redrawn at most ${BIG_W} px wide (${THUMB_W} px for overview thumbnails) as JPEG, or PNG where that is smaller. Only screenshots that a section above uses are included. The original full-size screenshots stay in the run folder.</p></details>`; };
 const body = `<main>
 <header class="top"><p class="eyebrow">Hypotheses for a designer</p><h1>Synthetic user inspection</h1><div class="sub">${title} &middot; ${esc(new Date().toISOString().slice(0, 10))} &middot; checks: ${esc(checks.join(', '))}</div>
-<div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by synthetic personas (a language model role-playing the personas described) and automatic checks. No real users were involved.</div>
-${identicalNote}${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.${localDevNote}</div>
+${notSignedBanner}<div class="banner"><b>Hypotheses for a designer to review. Not test results.</b> Made by synthetic personas (a language model role-playing the personas described) and automatic checks. No real users were involved.</div>
+${someSignedOut}${identicalNote}${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.${localDevNote}</div>
 <nav class="jump" aria-label="Sections">${nav.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')}</nav></header>
-${outcomeHtml}
+${notSignedIn ? WITHHELD.map(w => withheld(...w)).join('\n') : `${outcomeHtml}
 ${signalsHtml}
 <section class="part" id="issues"><h2>Task issues, most important first</h2><p class="lead dim">What the synthetic personas' walkthroughs and the wording review flagged about the task. Order: ${['persona did not complete the task', bandWords, 'may cause confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.${summary ? ' ' + summary : ''}</p>
 <div class="issues">${taskHtml || '<p>No task issues were flagged by these checks. That does not mean there are none.</p>'}</div></section>
@@ -529,16 +568,18 @@ ${toolHtml ? section('tool', 'Probably the tool, not the site', `These come from
 ${wordingHtml ? folded('wording', 'Wording review of other pages', `A model read the wording of the pages the checks captured, with no persona and no task. These findings are not tied to what the synthetic personas did, so they are not ranked with the task issues.`, `${wordingIssues.length} finding${wordingIssues.length === 1 ? '' : 's'}, not tied to what the personas did`, `<div class="issues">${wordingHtml}</div>`) : ''}
 ${checksHtml ? folded('pagechecks', 'Page checks, not about the task', `Automatic checks of how each page lays out at each window size. They do not depend on the task and no synthetic persona is behind them, so they are not ranked with the task issues. Many are common on any large web page. The same flag on several screens or at several sizes counts once, and each window size is listed once.`, `${pageDistinct} distinct flag${pageDistinct === 1 ? '' : 's'} on ${pageScreens} screen${pageScreens === 1 ? '' : 's'}, in ${pageEntries.length} kind${pageEntries.length === 1 ? '' : 's'} of check`, `<div class="issues">${checksHtml}</div>`) : ''}
 ${results.length ? section('people', 'How the synthetic personas fared', `Outcome of each simulated walkthrough, by persona and window size. Each cell gives the outcomes, the number of repeats in brackets and the steps each run took. "Claimed done" means the synthetic persona said it had finished; it does not mean it had${judged ? ' (the end page was judged separately, see the first section)' : ''}. A count of runs, not a rate. Where a persona was repeated at the same size, the repeats come from the same description, so they show how consistent the result is, not how many real users would behave this way.`, peopleTable) : ''}
-${section('screens', 'Screens by size', `Red boxes mark what the checks flagged, where it is inside the window. Select a screen to enlarge it. A window size that was captured at the same size as another is shown once.`, (windowNotes.length ? `<ul class="dim">${windowNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '') + (sheet || '<p class="dim">No screens captured.</p>'))}
+${section('screens', 'Screens by size', `Red boxes mark what the checks flagged, where it is inside the window. Select a screen to enlarge it. A window size that was captured at the same size as another is shown once.`, (windowNotes.length ? `<ul class="dim">${windowNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '') + (sheet || '<p class="dim">No screens captured.</p>'))}`}
 <section class="part" id="appendix"><h2>Appendix</h2><details open><summary>How this was produced</summary>${howHtml}</details>
 <details open><summary>The synthetic personas</summary>${personaHtml}</details>
-<details><summary>Runs</summary>${runsTable}<p class="dim">${cost ? `Cost about $${cost.toFixed(2)} of plan usage. ` : ''}</p></details>
+<details${signIn.ids.size ? ' open' : ''}><summary>Runs</summary>${runsTable}<p class="dim">${cost ? `Cost about $${cost.toFixed(2)} of plan usage. ` : ''}</p></details>
 <details><summary>Banners and pop-ups cleared first (${clears.size})</summary>${clearsHtml}</details>
 <details ${problems.length ? 'open' : ''}><summary>Problems with the tool itself (${problems.length})</summary>${problems.length ? '<ul>' + problems.map(p => `<li>${esc(p)}</li>`).join('') + '</ul>' : '<p class="dim">None recorded.</p>'}</details>
 <details><summary>Findings dropped during review (${dropped.length})</summary>${dropped.length ? '<ul>' + dropped.map(d => `<li>${esc(d.id)}: ${esc(d.reason)}</li>`).join('') + '</ul>' : '<p class="dim">None.</p>'}</details>
 ${fileNote()}</section>
 </main>`;
-const html0 = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic user inspection: ${title}</title>
+// Every email address in the visible text, titles and attributes is masked. The pictures (base64 data in the style block) are left alone.
+const maskHtml = h => redactText(h).replace(/[A-Za-z0-9._+-]+(?:%40|&#0?64;|&#x0*40;|&commat;)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gi, '[email]');
+const html0 = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic user inspection: ${maskHtml(title)}</title>
 <style>:root{${css}}
 /* Dialpad DT9 tokens (colors, radii, type ramp). Season VF is used when installed; the file loads no fonts. */
 :root{--deep-blue:#10022C;--purple:#7C52FF;--dark-purple:#1D0155;--ulp:#D3BCFF;--light-tan:#F8F7F6;--tan:#F2F0EE;--dark-tan:#CEC8C4;--ultra-dark:#81807F;--white:#fff;--yellow:#FFE89C;--light-yellow:#FFFAE5;--light-red:#FFF2F3;--dark-red:#93173A;--dark-yellow:#533204;--dark-green:#004F2E;--muted:rgba(16,2,44,.72);--font:'Season VF',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
@@ -615,7 +656,7 @@ ul{margin:0 0 8px;padding-left:20px}hr{border:0;border-top:1px solid var(--tan);
  .people thead,.outcome thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.people,.people tbody,.people tr,.people td,.people tbody th,.outcome,.outcome tbody,.outcome tr,.outcome td{display:block}.people tbody th{border-bottom:0;padding-bottom:0}.people td,.outcome td{border-bottom:0;padding-top:4px;padding-bottom:4px}.people td::before,.outcome td::before{content:attr(data-label) ': ';font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.people tr,.outcome tr{border-bottom:1px solid var(--tan);padding:8px 0}.people tr:last-child,.outcome tr:last-child{border-bottom:0}.outcome td:nth-child(4){width:auto}.outcome td:nth-child(4) .shot{max-width:320px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @page{margin:14mm}@media print{body{background:#fff}main{max-width:none;padding:0}.top{margin-bottom:16px}section.part{margin-top:24px}.lb,nav.jump,.close{display:none!important}.issue,.screen,figure{break-inside:avoid}.row{flex-wrap:wrap;overflow:visible}a.open{cursor:auto}.open-text{display:none}}
-</style></head><body>${body}
+</style></head><body>${maskHtml(body)}
 <script>
 // Enlarged screenshots are plain #links (they work without script). This adds: focus into the dialog, Escape to close, focus back to the link that opened it, and all sections open for print.
 (function(){var opener=null;function lb(){var h=location.hash;return h.length>1&&/^#lb-/.test(h)?document.getElementById(h.slice(1)):null}
@@ -631,5 +672,9 @@ const fmtSize = n => n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e
 const fileSize = Buffer.byteLength(html0.replace(SIZE, '0.0 MB'));
 const html = html0.replace(SIZE, fmtSize(fileSize));
 fs.writeFileSync(path.join(runDir, 'report.html'), html);
-console.log(`report: ${path.join(runDir, 'report.html')} (${issues.length} issues, ${fmtSize(Buffer.byteLength(html))}, ${images.size} pictures${usedModel ? '' : ', no model used'})`);
-if (!args.includes('--no-open') && openInBrowser(path.join(runDir, 'report.html'))) console.log('Opened the report in your browser.');
+if (notSignedIn) console.log(`report: ${path.join(runDir, 'report.html')} (the session was not signed in; no issues listed)\n${signInAdvice}`);
+else {
+  console.log(`report: ${path.join(runDir, 'report.html')} (${issues.length} issues, ${fmtSize(Buffer.byteLength(html))}, ${images.size} pictures${usedModel ? '' : ', no model used'})`);
+  if (signIn.mixed) console.log(`${signIn.stopped} of ${signIn.considered} runs stopped at a sign-in page and are left out. ${signInAdvice}`);
+  if (!args.includes('--no-open') && openInBrowser(path.join(runDir, 'report.html'))) console.log('Opened the report in your browser.');
+}

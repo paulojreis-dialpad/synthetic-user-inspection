@@ -111,7 +111,8 @@ export function causeKey(s) {
 // A page's address without host, query and hash, so that a search results page is the same page whatever was searched for.
 export const urlKey = u => { try { const p = new URL(String(u ?? ''), 'https://x.invalid').pathname.replace(/\/+$/, ''); return p || '/'; } catch { return null; } };
 
-export function collect(runDir) {
+// skip: a Set of run ids to leave out (runs that stopped at a sign-in page say nothing about the app). A run whose outcome is "blocked" is always left out.
+export function collect(runDir, { skip = null } = {}) {
   const out = []; let n = 0;
   const grid = readJson(path.join(runDir, 'sweep/size-grid.json'), []);
   // size check: one candidate per kind and screen, with the sizes it shows at
@@ -135,11 +136,14 @@ export function collect(runDir) {
   // walkthroughs
   const results = readJson(path.join(runDir, 'results.json'), []);
   const ctx = { runs: [], startUrl: null, outcome: readJson(path.join(runDir, 'outcome.json'), null) };
+  // an outcome.json made before the sign-in check may still list the runs that are left out here
+  if (skip?.size && Array.isArray(ctx.outcome?.groups)) ctx.outcome = { ...ctx.outcome, groups: ctx.outcome.groups.map(g => { const runs = (g.runs || []).filter(x => !skip.has(x)); return { ...g, runs, count: runs.length }; }).filter(g => g.runs.length) };
   try { ctx.startUrl = YAML.parse(fs.readFileSync(path.join(runDir, 'inputs/task.yaml'), 'utf8'))?.task?.start?.url || null; } catch {}
   let w = 0;
   for (const r of results) {
     const id = `${r.pid}__${r.size}__r${r.r}`, d = path.join(runDir, 'runs', id), steps = readJson(path.join(d, 'steps.json'), []);
     const rj = readJson(path.join(d, 'run.json'), {});
+    if (skip?.has(id) || (rj.outcome ?? r.outcome) === 'blocked') continue;
     // from the stop step on, the tool's own rules or the network stopped the run: a tool problem, not an app issue
     const stop = rj.tool_stop_step ?? null;
     ctx.runs.push({ id, pid: r.pid, size: r.size, outcome: r.outcome, steps, stop, finalUrl: rj.final_url || r.final_url || null });

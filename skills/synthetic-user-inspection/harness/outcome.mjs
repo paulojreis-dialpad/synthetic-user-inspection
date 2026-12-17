@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { pickProvider, modelFor, ask } from './providers.mjs';
+import { classifyWall, IDP_HOST, deepRedact } from './safety.mjs';
 
 export const MAX_JUDGED = 8;
 const SAME_PAGE = 0.85;   // word overlap above which two page texts count as the same page
@@ -31,6 +32,42 @@ const cut = (s, n) => {
   return end >= 60 ? head.slice(0, end + 1) : head.slice(0, n - 1).trimEnd() + '…';
 };
 export { cut as shorten };
+
+// ---- sign-in walls: a run that ended on a sign-in page says nothing about the app ----
+const hostOf = u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } };
+export const NOT_SIGNED_IN = 'not signed in';
+// Which runs of a folder ended on a sign-in page, and whether the whole folder was run without a signed-in session.
+// A run ended on a sign-in page when run.json says blocked_reason "sign-in required", or its final page is a sign-in wall (safety.classifyWall) or sits on an identity provider.
+// Only runs that finished or were blocked count (a tool error or a human check has no end page). More than half of them on a sign-in page = "not signed in".
+// Returns { considered, stopped, notSignedIn, mixed, ids: Set of run ids to leave out of counts (sign-in or outcome blocked), signInIds: Set, runHost: Map run id -> host it stopped at, hosts: [[host, n]], detail, startHost }.
+export function signInState(runDir) {
+  const adapter = readYaml(path.join(runDir, 'inputs/adapter.yaml'))?.adapter || null, test = readYaml(path.join(runDir, 'inputs/test.yaml'))?.test || {};
+  const task = readYaml(path.join(runDir, 'inputs/task.yaml'))?.task || {};
+  const startHost = hostOf(adapter?.start?.base) || hostOf(test.base) || hostOf(task.start?.url) || '';
+  const allowedHosts = (adapter?.safety?.allowedHosts || []).filter(h => h && h !== '*').map(String);
+  const results = readJson(path.join(runDir, 'results.json'), []);
+  const ids = new Set(), signInIds = new Set(), at = new Map(), runHost = new Map(); let considered = 0, detail = null;
+  for (const r of Array.isArray(results) ? results : []) {
+    const id = `${r.pid}__${r.size}__r${r.r}`, rj = readJson(path.join(runDir, 'runs', id, 'run.json'), {});
+    const outcome = rj.outcome ?? r.outcome;
+    if (outcome === 'error' || outcome === 'blocked_by_check') continue;
+    considered++;
+    if (outcome === 'blocked') ids.add(id);
+    const url = rj.final_url ?? r.final_url ?? rj.blocked_url ?? r.blocked_url ?? null, host = hostOf(url);
+    const reason = rj.blocked_reason ?? r.blocked_reason ?? null;
+    const wall = reason === 'sign-in required'
+      || (!!url && classifyWall({ url, title: rj.final_title ?? r.final_title ?? '', text: rj.final_page_text ?? r.final_page_text ?? '' }, { startHost, allowedHosts }).wall)
+      || (!!host && host !== startHost && IDP_HOST.test(host));
+    if (!wall) continue;
+    ids.add(id); signInIds.add(id);
+    const h = hostOf(rj.blocked_url ?? r.blocked_url ?? url) || host; if (h) { at.set(h, (at.get(h) || 0) + 1); runHost.set(id, h); }
+    detail ??= rj.blocked_detail ?? r.blocked_detail ?? null;
+  }
+  const stopped = signInIds.size, notSignedIn = considered > 0 && stopped * 2 > considered;
+  return { considered, stopped, notSignedIn, mixed: stopped > 0 && !notSignedIn, ids, signInIds, runHost, hosts: [...at.entries()].sort((a, b) => b[1] - a[1]), detail, startHost };
+}
+// The plain message for the person running the tool.
+export const signInAdvice = 'Run sw login for this adapter, check it says Signed in: yes, then run again.';
 
 // ---- grouping (pure) ----
 
@@ -229,8 +266,9 @@ export async function buildOutcome(runDir, { provider: wantProvider, model: want
   const test = readYaml(path.join(inputs, 'test.yaml'))?.test || {};
   const goal = task?.goal || null, sc = task?.success_check || null, scText = sc ? (describeCheck(sc) || 'the success check saved with the task') : null;
   const results = readJson(path.join(runDir, 'results.json'), []);
+  const si = signInState(runDir);
 
-  const items = [], by_run = {}; let errored = 0;
+  const items = [], by_run = {}; let errored = 0, signedOut = 0;
   for (const r of results) {
     const id = `${r.pid}__${r.size}__r${r.r}`, rj = readJson(path.join(runDir, 'runs', id, 'run.json'), {});
     const outcome = rj.outcome ?? r.outcome;
@@ -239,8 +277,15 @@ export async function buildOutcome(runDir, { provider: wantProvider, model: want
       by_run[id] = { group: null, met: 'unknown', why: outcome === 'error' ? 'The run ended in an error, so there is no end page to judge.' : 'A human check blocked the run, so there is no end page to judge.' };
       continue;
     }
+    // In a folder that is mostly signed out nothing is judged, and the runs stay grouped so the page can say where they stopped.
+    // In a mostly signed-in folder the runs that stopped at a sign-in page (or were blocked) are left out of the groups: they say nothing about the app.
+    if (!si.notSignedIn && si.ids.has(id)) {
+      signedOut++;
+      by_run[id] = { group: null, met: 'unknown', why: si.signInIds.has(id) ? NOT_SIGNED_IN : 'The run was blocked, so there is no end page to judge.' };
+      continue;
+    }
     const text = rj.final_page_text ?? r.final_page_text ?? null;
-    items.push({ id, pid: r.pid, size: r.size, outcome, url: rj.final_url ?? r.final_url ?? null, text: text == null ? null : String(text).slice(0, FINAL_TEXT_CAP), title: rj.final_title ?? r.final_title ?? null, shot: lastShot(runDir, id), said: personaStated(readJson(path.join(runDir, 'runs', id, 'steps.json'), [])) });
+    items.push({ id, pid: r.pid, size: r.size, outcome, url: rj.final_url ?? r.final_url ?? (si.signInIds.has(id) ? rj.blocked_url ?? r.blocked_url : null) ?? null, text: text == null ? null : String(text).slice(0, FINAL_TEXT_CAP), title: rj.final_title ?? r.final_title ?? null, shot: lastShot(runDir, id), said: personaStated(readJson(path.join(runDir, 'runs', id, 'steps.json'), [])) });
   }
 
   const paged = items.filter(i => i.url), unpaged = items.filter(i => !i.url);
@@ -257,7 +302,7 @@ export async function buildOutcome(runDir, { provider: wantProvider, model: want
   if (unpaged.length) groups.push({ key: 'no-page', runs: unpaged, rep: unpaged[0], shot: null, shots: [], texts: [], title: 'No end page recorded', noPage: true });
 
   // Which groups need the model: any run in it that the success check does not decide.
-  const needsModel = g => !g.noPage && g.runs.some(r => !codeMet(sc, r.outcome));
+  const needsModel = g => !si.notSignedIn && !g.noPage && g.runs.some(r => !codeMet(sc, r.outcome));
   const toJudge = groups.filter(needsModel).slice(0, MAX_JUDGED);
   const verdicts = new Map(); let cost = 0, provider = null, model = null, skipReason = null;
   if (toJudge.length) {
@@ -289,10 +334,10 @@ export async function buildOutcome(runDir, { provider: wantProvider, model: want
 
   const outGroups = groups.map(g => {
     const v = verdicts.get(g.key);
-    const fallback = g.noPage ? 'No end page was recorded for these runs.' : skipReason || (needsModel(g) ? 'not judged' : null);
+    const fallback = si.notSignedIn ? NOT_SIGNED_IN : g.noPage ? 'No end page was recorded for these runs.' : skipReason || (needsModel(g) ? 'not judged' : null);
     let coded = 0;
     for (const r of g.runs) {
-      const c = g.noPage ? null : codeMet(sc, r.outcome);
+      const c = g.noPage || si.notSignedIn ? null : codeMet(sc, r.outcome);
       if (c) { coded++; by_run[r.id] = { group: g.key, met: c, why: c === 'yes' ? `The success check was met: ${scText}.` : `The synthetic persona said it was done, but the success check was not met: ${scText}.` }; }
       else by_run[r.id] = { group: g.key, met: v?.met ?? 'unknown', why: v?.why ?? fallback };
       // What the synthetic persona itself said when it stopped, and whether that points the same way as the verdict.
@@ -314,16 +359,20 @@ export async function buildOutcome(runDir, { provider: wantProvider, model: want
       shot: g.shot || null, shots: g.shots || [], looks: judged ? v.looks ?? 1 : 0, ...(judged && v.places ? { places: v.places } : {}), ...(judged && v.judge_first ? { judge_first: v.judge_first } : {}), outcomes };
   });
 
-  const outcome = { goal, success_check: scText, groups: outGroups, by_run, runs_with_page: items.length, runs_errored: errored,
+  const outcome = { goal, success_check: scText, groups: outGroups, by_run, runs_with_page: items.length, runs_errored: errored, runs_signed_out: signedOut,
+    sign_in: { not_signed_in: si.notSignedIn, runs_at_sign_in: si.stopped, runs_counted: si.considered, hosts: si.hosts.map(([host, n]) => ({ host, runs: n })) },
     judge: { provider, model, groups_judged: verdicts.size, second_looks: [...verdicts.values()].filter(v => v.looks === 2).length, groups_not_judged: groups.filter(needsModel).length - verdicts.size, note: skipReason }, cost_usd: Number(cost.toFixed(3)) };
-  fs.writeFileSync(path.join(runDir, 'outcome.json'), JSON.stringify(outcome, null, 1));
-  return outcome;
+  const masked = deepRedact(outcome);
+  fs.writeFileSync(path.join(runDir, 'outcome.json'), JSON.stringify(masked, null, 1));
+  return masked;
 }
 
 // "Outcome: 63 of 70 runs ended on <title> (met: yes); 6 on <title> (met: no)"
 export function outcomeLine(o) {
   const total = o.groups.reduce((a, g) => a + g.count, 0);
-  const tail = o.runs_errored ? ` (${o.runs_errored} run${o.runs_errored === 1 ? ' ended in an error and is' : 's ended in an error and are'} not counted)` : '';
+  if (o.sign_in?.not_signed_in) return `Not signed in: ${o.sign_in.runs_at_sign_in} of ${o.sign_in.runs_counted} runs ended on a sign-in page${o.sign_in.hosts?.length ? ` (${o.sign_in.hosts.map(h => h.host).join(', ')})` : ''}, so no page was judged and nothing here is about the app. ${signInAdvice}`;
+  const left = o.runs_signed_out ? ` (${o.runs_signed_out} run${o.runs_signed_out === 1 ? '' : 's'} stopped at a sign-in page or ${o.runs_signed_out === 1 ? 'was' : 'were'} blocked, and ${o.runs_signed_out === 1 ? 'is' : 'are'} left out)` : '';
+  const tail = (o.runs_errored ? ` (${o.runs_errored} run${o.runs_errored === 1 ? ' ended in an error and is' : 's ended in an error and are'} not counted)` : '') + left;
   if (!total) return `Outcome: no run ended on a page${tail}`;
   const part = (g, first) => `${first ? `${g.count} of ${total} runs ended on` : `${g.count} on`} ${g.final_title} (met: ${g.met})`;
   const shown = o.groups.slice(0, 4).map((g, i) => part(g, i === 0));
@@ -341,5 +390,6 @@ if (isMain) {
   if (!fs.existsSync(path.join(runDir, 'results.json'))) { console.error(`No results.json in ${runDir}. Give the run folder a batch wrote.`); process.exit(2); }
   const o = await buildOutcome(runDir, { provider: pi > -1 ? args[pi + 1] : undefined, noJudge: args.includes('--no-judge') });
   console.log(outcomeLine(o));
-  console.log(`Wrote ${path.join(runDir, 'outcome.json')}${o.cost_usd ? ` (judging cost about $${o.cost_usd.toFixed(2)} of plan usage)` : ''}. This is a model's judgement of the end page, a hypothesis to check with real users.`);
+  if (o.sign_in?.not_signed_in) console.log(`Wrote ${path.join(runDir, 'outcome.json')}. No model was called: every group says met unknown, why "${NOT_SIGNED_IN}".`);
+  else console.log(`Wrote ${path.join(runDir, 'outcome.json')}${o.cost_usd ? ` (judging cost about $${o.cost_usd.toFixed(2)} of plan usage)` : ''}. This is a model's judgement of the end page, a hypothesis to check with real users.`);
 }
