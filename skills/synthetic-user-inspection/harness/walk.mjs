@@ -101,7 +101,7 @@ const blocked = (adapter.safety?.blockedClickNames ?? []).map(s => new RegExp(s,
 const dialogs = [], newPages = [], blockedNav = new Set();
 let toolStop = null, netStreak = 0;   // step where the tool's own rules or the network, not the app, stopped the run
 const watch = pg => pg.on('dialog', d => { dialogs.push(`${d.type()}: ${d.message().slice(0, 100)}`); d.dismiss().catch(() => {}); });
-let browser, context, engine, page, visible = adapter.browser?.headless === false;
+let browser, context, engine, page, visible = adapter.browser?.headless === false || !!process.env.SUI_FORCE_VISIBLE;
 async function start(cfg, url) {
   ({ browser, context, engine } = await openContext(size, zoom, cfg));
   // Safety: the top-level page may only navigate to allowed hosts. Scripts, images and challenge widgets from other hosts load normally.
@@ -118,9 +118,11 @@ async function start(cfg, url) {
 // A human check needs a person, so a headless run moves to a visible window at the same page (its own saved profile) and waits.
 async function showToPerson() {
   const url = page.url();
-  const dir = path.join(SUI_HOME, 'profiles', 'runs', path.basename(out).replace(/[^a-z0-9]+/gi, '-'));
+  // Reuse the saved profile (its cookies may already clear the check); only without one, a fresh profile for this run.
+  const pi2 = process.argv.indexOf('--profile'), saved = String((pi2 > -1 ? process.argv[pi2 + 1] : adapter.browser?.profile) || '').replace(/^~/, process.env.HOME);
+  const dir = saved && fs.existsSync(saved) ? saved : path.join(SUI_HOME, 'profiles', 'runs', path.basename(out).replace(/[^a-z0-9]+/gi, '-'));
   await browser.close().catch(() => {});
-  visible = true; await start({ profile: dir, headless: false }, url);
+  visible = true; await start({ ...(adapter.browser || {}), profile: dir, headless: false }, url);
 }
 { const pi = process.argv.indexOf('--profile'); await start(pi > -1 && adapter.browser ? { ...adapter.browser, profile: process.argv[pi + 1], headless: adapter.browser.headless } : adapter.browser, startUrl); }
 

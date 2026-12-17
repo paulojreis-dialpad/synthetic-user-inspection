@@ -31,7 +31,7 @@ export async function openContext(size, zoom = 1, browserCfg = null) {
   const viewport = { width: Math.round(size.width / zoom), height: Math.round(size.height / zoom) };
   if (browserCfg?.profile) {   // a saved profile: a person signs in or passes any check once via `sw login`
     const dir = browserCfg.profile.replace(/^~/, process.env.HOME);
-    const headless = browserCfg.headless ?? false;
+    const headless = process.env.SUI_FORCE_VISIBLE ? false : (browserCfg.headless ?? true);
     // A visible window is for a person: use its real size (window = preset plus the browser's own toolbar), never an emulated size that can disagree with it.
     const context = await launchPersistent(dir, { ...(browserCfg.channel ? { channel: browserCfg.channel } : {}), headless, locale: 'en-GB',
       ...(headless ? { viewport, deviceScaleFactor: size.dpr * zoom, hasTouch: !!size.touch } : { viewport: null, args: [`--window-size=${Math.round(size.width / zoom)},${Math.round(size.height / zoom) + 90}`, '--window-position=0,0'] }) });
@@ -444,8 +444,8 @@ export function viewportClamped(requested, achieved, tol = 0.05) {
   if (!requested || !achieved || ![requested.w, requested.h, achieved.w, achieved.h].every(Number.isFinite)) return false;
   return Math.abs(achieved.w - requested.w) > requested.w * tol || Math.abs(achieved.h - requested.h) > requested.h * tol;
 }
-// A saved browser profile opens a visible window (headless: false by default); that window is held to the screen. Without a profile the size is emulated and exact.
-export const isVisibleAdapter = cfg => !!cfg?.profile && !(cfg.headless ?? false);
+// A saved browser profile runs headless unless the adapter says headless: false or the batch found that the site blocks headless (SUI_FORCE_VISIBLE); a visible window is held to the screen. Headless sizes are emulated and exact.
+export const isVisibleAdapter = cfg => !!cfg?.profile && (!!process.env.SUI_FORCE_VISIBLE || cfg.headless === false);
 // With a visible window, a size that was clamped to the screen can give exactly the window an earlier size gave. Returns the name of that earlier size, else null.
 // `seen` lists the cells actually captured ({ size, zoom, viewport, dpr }); `cell` is the new one ({ zoom, viewport, dpr, windowClamped }).
 export function sameCapture(seen, cell, { visible } = {}) {

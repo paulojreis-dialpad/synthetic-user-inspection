@@ -108,7 +108,7 @@ export default async function ({ check, run, here, fs, path }) {
       check('2560x1310 asked, 1728x949 given: clamped', viewportClamped({ w: 2560, h: 1310 }, { w: 1728, h: 949 }));
       check('360x780 asked, 500x783 given (a minimum window width): clamped', viewportClamped({ w: 360, h: 780 }, { w: 500, h: 783 }));
       check('bad numbers are not reported as clamped', !viewportClamped(null, { w: 1, h: 1 }) && !viewportClamped({ w: 1, h: 1 }, { w: NaN, h: 1 }));
-      check('a saved profile with the default setting is a visible window', isVisibleAdapter({ profile: '~/p' }) && isVisibleAdapter({ profile: '~/p', headless: false }));
+      check('a saved profile is a visible window only when the adapter says headless: false', !isVisibleAdapter({ profile: '~/p' }) && isVisibleAdapter({ profile: '~/p', headless: false }));
       check('headless, or no profile, is not a visible window', !isVisibleAdapter({ profile: '~/p', headless: true }) && !isVisibleAdapter({ headless: false }) && !isVisibleAdapter(null));
       const seen = [{ size: 'big-laptop', zoom: 1, viewport: { w: 1728, h: 949 }, dpr: 2 }, { size: 'phone', zoom: 1, viewport: { w: 500, h: 783 }, dpr: 2 }];
       const mon = { zoom: 1, viewport: { w: 1728, h: 949 }, dpr: 2, windowClamped: true };

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Headless as often as we can: a saved profile now runs headless by default (it used to default to a visible window); `sw batch` probes the site once with a copy of the profile and switches to visible windows, one at a time, only when the site turns headless away (remembered for a day; `--fresh-probe`, `--no-probe`); the human-check fallback window now reuses the saved profile. New: behavioural signals (`signals.json`, a report section and derived issues from what the runs did).
+
+## Unreleased
+
 - Report: a "What the synthetic personas did" section built from the run steps (going back, repeats, rewording a search, scrolling back, extra steps, tool failures kept apart), patterns shared by 2+ runs with a step strip, and issues derived from them; also written to `signals.json`.
 
 ## 0.4.0

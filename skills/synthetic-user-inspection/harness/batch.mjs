@@ -16,8 +16,17 @@ let conc = Number(arg('concurrency', 3)); const here = path.dirname(fileURLToPat
 const sizes = t.sizes ?? ['small-laptop'];
 const adapterCfg = YAML.parse(fs.readFileSync(rel(t.adapter), 'utf8')).adapter;
 const profileSrc = adapterCfg.browser?.profile ? adapterCfg.browser.profile.replace(/^~/, process.env.HOME) : null;
+// Headless as often as we can: probe once whether the site lets a headless browser in; if not, this batch uses visible windows (see preflight.mjs).
+let forceVisible = false;
+if (profileSrc && adapterCfg.browser?.headless !== false && !process.env.SUI_NO_PROBE && !process.argv.includes('--no-probe')) {
+  const { preflight } = await import('./preflight.mjs');
+  const startUrl = (t.base || adapterCfg.start?.base || '') + (adapterCfg.start?.url || '/');
+  const pf = await preflight(adapterCfg, startUrl, { fresh: process.argv.includes('--fresh-probe') });
+  console.log(pf.line);
+  if (pf.visible) { forceVisible = true; process.env.SUI_FORCE_VISIBLE = '1'; }
+}
 // A saved browser profile can only be open once at a time, so each parallel worker gets its own copy of it (signed-in session included).
-if (profileSrc && !process.argv.includes('--concurrency')) conc = adapterCfg.browser?.headless === true ? 3 : 1;   // headless runs each get their own copy of the profile; a visible window can only be one at a time
+if (profileSrc && !process.argv.includes('--concurrency')) conc = adapterCfg.browser?.headless !== false && !forceVisible ? 3 : 1;   // headless runs each get their own copy of the profile; a visible window can only be one at a time
 // adapter.reset: a command run before every walkthrough to put the app's data back to a known start (for tasks that change settings). Runs share the account, so they go one at a time.
 if (adapterCfg.reset) conc = 1;
 const cloneDir = n => path.join(os.tmpdir(), `sui-profile-${process.pid}-${n}`);
@@ -39,7 +48,7 @@ const sh = (args) => new Promise(res => { const p = spawn(process.execPath, args
 let next = 0, done = 0, resetFails = 0;
 { const { estimate } = await import('./wizard-lib.mjs'); const par = Math.max(1, Math.min(conc, jobs.length)), est = estimate(jobs.length, par);
   console.log(`${jobs.length} walkthrough${jobs.length === 1 ? '' : 's'}, ${par} at a time, ${est.text}.`);
-  if (adapterCfg.browser?.headless === false) console.log('NOTICE: a browser window will open and may open and close during this run. It can take focus and get in the way of other work.'); } const results = [];
+  if (adapterCfg.browser?.headless === false && !forceVisible) console.log('NOTICE: a browser window will open and may open and close during this run. It can take focus and get in the way of other work.'); } const results = [];
 const live = new Map();   // runs in progress, for the heartbeat
 const t0 = Date.now();
 const progressLine = () => { const left = jobs.length - done, par = Math.max(1, Math.min(conc, jobs.length)); let eta = ''; if (done > 0 && left > 0) { const per = (Date.now() - t0) / done; eta = ` · about ${Math.max(1, Math.round(per * left / 60000))} min left`; } else if (left > 0) { const { estimate } = estimateMod; eta = ` · ${estimate(jobs.length, par).text} in total`; }
