@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 Local dev builds: `sw scan`, `walk`, `sizes` and `batch` notice files that fail to load from this machine (localhost) and say so in plain words (scan notes and `blocking`, the report's problems list, and a BLOCKED stop before any walkthrough). New opt-in `browser.localDevAssets: true` (or `--local-dev`) grants Chromium's local-network-access permission to the tool's own browser for the start origin only; off by default, Chromium only, and stamped in the report's limits box. The "missing styles" message alone no longer blocks when files from this machine loaded.
 
