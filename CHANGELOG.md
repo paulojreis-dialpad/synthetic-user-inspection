@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Report: a "What the synthetic personas did" section built from the run steps (going back, repeats, rewording a search, scrolling back, extra steps, tool failures kept apart), patterns shared by 2+ runs with a step strip, and issues derived from them; also written to `signals.json`.
+
 ## 0.4.0
 
 The report says only what the data supports.

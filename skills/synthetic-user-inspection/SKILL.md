@@ -48,6 +48,8 @@ Before running any command that can open a visible browser (`bin/sw login`; `bin
 - Do not restate what the person just said. Do not list what you are about to do; do it.
 - Progress as "persona 2 of 4, size 1 of 2".
 - Final summary, at most 6 lines: report path, where the runs ended (one line), top 3 issues one line each with the question to check with real users, and the main limit.
+- The report has a "What the synthetic personas did" section built from the run steps (going back, rewording a search, repeats, scrolling back, extra steps; tool failures kept apart), not from what the personas said about themselves.
+- When you hand over, mention its top pattern in one line (for example "3 runs went back from the results page"), as a count of runs.
 - No apologies or filler. Put long output in the report, not the chat.
 
 ## The wizard

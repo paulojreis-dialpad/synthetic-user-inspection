@@ -3,6 +3,7 @@
 // Builds report.html: what this can't tell you, where the runs ended and how they got there (paths, steps, time), task issues in priority order,
 // findings that are probably the tool, wording review of other pages (folded), page checks (folded, distinct flags), how the personas fared,
 // screens by size (each distinct window once), appendix (how it was produced). Pictures are shrunk and embedded once.
+// "What the synthetic personas did" (after the paths) is built from the run steps by signals.mjs, which also writes signals.json.
 // Pure helpers (persona sameness, paths, flags, window sizes, goal words) are in report-lib.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import { findCommand, openInBrowser } from './env.mjs';
 import { pickProvider, modelFor, ask } from './providers.mjs';
 import { collect, review, order, fromFlagsOnly, pageChecks, stepMark, flagBox, cropRect, FLAGS } from './issues.mjs';
 import { copyReview } from './copy-review.mjs';
+import { computeSignals } from './signals.mjs';
 import { presets, isPrivateHost, launchChromium } from './lib.mjs';
 import { personaInfo, samenessNote, personaGroups, pathLabels, groupPaths, effortStats, shortestPath, fmtMs, distinctFlags, windowGroups, windowNote, goalOverlap, headingLines, joinList, rankWithoutPersonas, sortIssues, runsOf } from './report-lib.mjs';
 
@@ -64,7 +66,7 @@ if (!usedModel) issues = fromFlagsOnly(candidates);
 const totalRuns = results.length;
 // sorts into sections; only the task issues get a priority band
 const sectionBefore = new Map(issues.map(i => [i, i.section]));
-order(issues, totalRuns);
+order(issues, totalRuns, candidates.ctx);
 // a section that this version of order() does not know (the wording review of other pages) is kept as it was saved
 for (const i of issues) if (sectionBefore.get(i) === 'wording_other' && i.section === 'task') { i.section = 'wording_other'; i.rank = null; i.band = null; }
 // "repeated across personas" means nothing when the personas are the same one: rank by runs and sizes instead
@@ -359,6 +361,35 @@ const outcomeHtml = results.length ? `<section class="part" id="outcome"><h2>Whe
 <p class="lead dim">${goal ? `Goal: ${esc(String(goal).replace(/[.\s]+$/, ''))}. ` : ''}${judged ? 'Whether an end page meets the goal was judged by a model from the page text and screenshot, once for each different end page. It was not verified by anyone.' : 'This folder has no outcome.json, so nothing here says whether these pages meet the goal. Run <code>sw outcome</code> on this folder to have a model judge each end page.'} “Claimed done” only means the synthetic persona said it was finished. Counts are runs, not rates.</p>
 ${groups.length ? `<div class="scroll"><table class="outcome"><thead><tr><th scope="col">End page</th><th scope="col">Runs</th><th scope="col">Goal met? <span class="dim">${judged ? '(judged by a model, not verified)' : '(not judged)'}</span></th><th scope="col">Final screen</th></tr></thead><tbody>${outcomeRows.join('')}</tbody></table></div>` : '<p class="dim">No run recorded an end page.</p>'}${pathsHtml}</section>` : '';
 
+// ---- what the synthetic personas did: signals from the run steps (signals.mjs), not from what the personas said about themselves ----
+const signals = results.length ? computeSignals(runDir) : null;
+const signalsHtml = (() => {
+  if (!signals?.runs?.length) return '';
+  const S = signals.summary, N = S.runs, w = (n, a) => `${n} ${a}${n === 1 ? '' : 's'}`;
+  const KINDS = [['backtrack', 'Went back, or returned to a page they had left'], ['repeat', 'Acted on the same control again within 3 steps'], ['requery', 'Typed different words into a field they had already typed in'],
+    ['scrollBack', 'Scrolled back up after scrolling down'], ['deadEnd', 'Acted and the page did not change'], ['revisit', 'Were on the same page in two separate visits'],
+    ['detour', `Took ${S.detour_min_extra_steps} or more steps beyond the shortest successful path, not counting failed actions`]];
+  const rows = KINDS.map(([k, lab]) => `<tr><td data-label="What the runs did">${esc(lab)}</td><td data-label="Runs"><b>${S.runs_with[k]}</b> <span class="dim">of ${N}</span></td></tr>`).join('');
+  const nSteps = S.shortest_successful_steps != null ? `Shortest successful path: <b>${w(S.shortest_successful_steps, 'step')}</b>, by a run that claimed done (not judged). ` : 'No run claimed done, so there is no shortest successful path. ';
+  const effort = `${nSteps}Median steps over these ${w(N, 'run')}: <b>${S.median_steps}</b>.`;
+  const failedN = S.runs_with.failed;
+  const toolLine = `<b>Tool failures:</b> ${failedN} ${failedN === 1 ? 'run had' : 'runs had'} a failed action (they are not counted as behaviour).${S.repeat_after_failure_only ? ` ${w(S.repeat_after_failure_only, 'run')} then tried the same control again straight away; that is left out of the counts above.` : ''}`;
+  const linkRun = id => runInfo.some(x => x.id === id) ? `<a href="#run-${esc(id)}">${esc(runName(id))}</a>` : esc(runName(id));
+  const shown = signals.patterns.slice(0, 8);
+  const items = shown.map((p, k) => {
+    const mine = id => p.steps.filter(x => x.run === id).map(x => x.step), firstRun = p.steps[0]?.run;
+    const strip = firstRun ? stripHtml({ evidenceCandidates: mine(firstRun).map(step => ({ source: 'walkthrough', run: firstRun, step })) }, `Pattern ${k + 1}`) : '';
+    return `<li class="pattern" id="pattern-${k}"><p class="ptext"><b>${esc(p.text)}</b></p><p class="pruns dim">Runs (${p.runs.length}): ${p.runs.map(id => `${linkRun(id)} <span class="dim">(${mine(id).length === 1 ? 'step' : 'steps'} ${mine(id).join(', ')})</span>`).join('; ')}</p>${strip}</li>`;
+  }).join('');
+  const patterns = shown.length ? `<ol class="patterns">${items}</ol>${signals.patterns.length > shown.length ? `<p class="dim">${w(signals.patterns.length - shown.length, 'more pattern')} with fewer runs ${signals.patterns.length - shown.length === 1 ? 'is' : 'are'} in signals.json.</p>` : ''}` : '<p>No signal was shared by 2 or more runs in the same context.</p>';
+  const diff = signals.check?.mismatches?.length ? `<p class="dim">A second, simpler count differed from the one above for ${w(signals.check.mismatches.length, 'value')}; they are listed under check in signals.json.</p>` : '';
+  return `<section class="part" id="signals"><h2>What the synthetic personas did</h2>
+<p class="lead"><b>These come from what the runs did, not from what the personas said about themselves. Tool failures are listed separately. Counts are runs, not rates.</b></p>
+<div class="scroll"><table class="sigtable"><thead><tr><th scope="col">What the runs did</th><th scope="col">Runs that did it</th></tr></thead><tbody>${rows}</tbody></table></div>
+<p class="lead">${effort}</p><p class="lead toolfail">${toolLine}</p>${diff}
+<h3 class="subh">Shared by 2 or more runs</h3>${patterns}</section>`;
+})();
+
 // ---- screens by size ----
 // Sizes that captured the same window are shown once, with every size name that shares it.
 const kindLabel = k => FLAGS[k]?.label || k;
@@ -470,7 +501,7 @@ const css = [...images.entries()].map(([rel, e]) => { const s = shrunk.get(rel) 
 const title = esc(adapter?.start?.base || test.base || path.basename(runDir));
 const bandCounts = []; for (const i of taskIssues) { const last = bandCounts[bandCounts.length - 1]; if (last && last.band === i.band) last.n++; else bandCounts.push({ band: i.band, n: 1 }); }
 const summary = taskIssues.length ? `${taskIssues.length} issue${taskIssues.length > 1 ? 's' : ''}: ${bandCounts.map(b => `${b.n} ${esc(b.band.toLowerCase())}`).join(', ')}.` : '';
-const nav = [outcomeHtml && ['outcome', 'Where the runs ended'], pathsHtml && ['paths', 'How the runs got there'], ['issues', 'Task issues'], toolHtml && ['tool', 'Probably the tool'], wordingHtml && ['wording', 'Wording review of other pages'], checksHtml && ['pagechecks', 'Page checks'], results.length && ['people', 'How the synthetic personas fared'], ['screens', 'Screens by size'], ['appendix', 'Appendix']].filter(Boolean);
+const nav = [outcomeHtml && ['outcome', 'Where the runs ended'], pathsHtml && ['paths', 'How the runs got there'], signalsHtml && ['signals', 'What the synthetic personas did'], ['issues', 'Task issues'], toolHtml && ['tool', 'Probably the tool'], wordingHtml && ['wording', 'Wording review of other pages'], checksHtml && ['pagechecks', 'Page checks'], results.length && ['people', 'How the synthetic personas fared'], ['screens', 'Screens by size'], ['appendix', 'Appendix']].filter(Boolean);
 const section = (id, h, lead, body) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">${lead}</p>${body}</section>`;
 // a section that starts folded: the heading and a one-line summary show, the entries open on request
 const folded = (id, h, lead, summ, body) => `<section class="part" id="${id}"><h2>${h}</h2><p class="lead dim">${lead}</p><details class="fold"><summary>${summ}</summary>${body}</details></section>`;
@@ -484,6 +515,7 @@ const body = `<main>
 ${identicalNote}${lintBanner}<div class="cant"><b>What this can't tell you.</b> Whether real users are confused, how they feel, or what their real context is, and nothing about anyone unlike the persona described. A run that goes smoothly says little, because the model already knows a lot about products and words. A stumble is a hypothesis to check with real users, not a finding.</div>
 <nav class="jump" aria-label="Sections">${nav.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')}</nav></header>
 ${outcomeHtml}
+${signalsHtml}
 <section class="part" id="issues"><h2>Task issues, most important first</h2><p class="lead dim">What the synthetic personas' walkthroughs and the wording review flagged about the task. Order: ${['persona did not complete the task', bandWords, 'may cause confusion or hesitation', 'cosmetic'].join(', then ')}. No scores and no pass or fail; where something is counted, it is a count of runs, not a rate.${summary ? ' ' + summary : ''}</p>
 <div class="issues">${taskHtml || '<p>No task issues were flagged by these checks. That does not mean there are none.</p>'}</div></section>
 ${toolHtml ? section('tool', 'Probably the tool, not the site', `These come from clicks that timed out or controls the tool could not match, so they say more about the tool than about the site. They are not ranked and are kept apart so they do not pass for task issues. Look at the screenshot before believing one.`, `<div class="issues">${toolHtml}</div>`) : ''}
@@ -567,6 +599,8 @@ details.fold{margin-top:0}details.fold>summary{font-size:16px}details.fold>.issu
 .people{background:var(--white);border:1px solid var(--tan);border-radius:16px;border-collapse:separate;border-spacing:0;overflow:hidden}.people tbody th{font-size:16px;font-weight:600;text-transform:none;letter-spacing:.01em}.people tr:last-child>*{border-bottom:0}
 details{background:var(--white);border:1px solid var(--tan);border-radius:12px;padding:0 16px;margin:8px 0}summary{cursor:pointer;font-weight:600;padding:12px 0}details[open]>summary{border-bottom:1px solid var(--tan);margin-bottom:12px}details>:last-child{margin-bottom:12px}
 ul{margin:0 0 8px;padding-left:20px}hr{border:0;border-top:1px solid var(--tan);margin:12px 0}
+.sigtable{background:var(--white);border:1px solid var(--tan);border-radius:16px;border-collapse:separate;border-spacing:0;overflow:hidden;max-width:760px}.sigtable tr:last-child>td{border-bottom:0}.sigtable td:last-child{white-space:nowrap}.toolfail{border-left:4px solid var(--dark-tan);padding:4px 0 4px 12px}.subh{font-size:16px;margin:24px 0 8px}
+.patterns{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.pattern{min-width:0;background:var(--white);border:1px solid var(--tan);border-radius:16px;padding:16px 24px}.pattern .ptext{font-size:16px;margin:0 0 4px;overflow-wrap:anywhere}.pattern .pruns{font-size:14px;margin:0 0 8px}@media print{.pattern{break-inside:avoid}}
 @media (max-width:860px){.body{display:block}.body>.ev{margin:12px 0}.body>.strip{margin-top:12px}}
 @media (max-width:640px){main{padding:24px 16px 64px}h1{font-size:24px}.issue{grid-template-columns:minmax(0,1fr);gap:8px;padding:16px}.num{display:block;width:auto;height:auto;justify-self:start;padding:0 8px;font-size:12px;font-weight:700;line-height:20px;letter-spacing:.05em}.num::before{content:'Issue '}.tool .num::before,.pc .num::before{content:''}
  .strip ol{display:flex;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:8px}.strip li{flex:none;width:min(240px,72vw);scroll-snap-align:start}

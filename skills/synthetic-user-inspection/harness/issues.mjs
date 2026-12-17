@@ -12,6 +12,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { ask, modelFor } from './providers.mjs';
 import { readCopy } from './copy-review.mjs';
+import { signalsFromRuns, independentRuns } from './signals.mjs';
 
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 
@@ -365,6 +366,49 @@ export function shortcutIssues(existing, ctx) {
   return out;
 }
 
+// ---- the issue what the runs did shows (see signals.mjs) ----
+// A pattern of kind backtrack, requery, repeat or detour that 2+ runs share becomes one task issue. It says what the runs did, never how the personas felt, and states its doubts.
+// None is made from dead ends alone, from failed actions (a retry right after a failed action is not a pattern), or when an existing issue already covers the same runs (evidence_runs overlap above 50%).
+const SIGNAL_ISSUE_KINDS = new Set(['backtrack', 'requery', 'repeat', 'detour']);
+const SIGNAL_DOUBTS = ['The synthetic persona may have been testing the page rather than looking for the goal, so this may not mean it was lost.', 'A synthetic persona is a language model and may move around a site differently from real users.'];
+export function signalIssues(existing, ctx, sig = null) {
+  const runs = ctx?.runs || [], byId = new Map(runs.map(r => [r.id, r])), total = runs.length;
+  sig = sig || signalsFromRuns(runs);
+  const out = [], pool = existing.filter(i => i.section !== 'page');
+  let g = 0;
+  for (const p of sig.patterns) {
+    if (!SIGNAL_ISSUE_KINDS.has(p.kind) || p.runs.length < 2) continue;
+    if ([...pool, ...out].some(i => jaccard(p.runs, i.evidence_runs || []) > 0.5)) continue;
+    const n = p.runs.length, of = `${n} of ${total} runs`, label = p.label || p.key.slice(p.kind.length + 1), spoken = p.text.replace(/^\d+ runs/, of);
+    const T = {
+      backtrack: { title: `${n} runs went back from ${label}`, what: `${of} went back from ${label}, by a back action or by returning to a page they had already left. This is read from the steps, not from what the synthetic personas said.`,
+        why: 'People who leave a page and come back may not have found what they expected on it, so its title and opening may not say what it holds.', q: `When you leave ${label} and come back, what were you looking for there?`,
+        alt: ['The page that was left may not be needed for the task; going back may be a normal way of looking around.'] },
+      requery: { title: `${n} runs ${p.text.includes('reworded their search') ? 'reworded their search' : 'retyped the same field'}`, what: `${spoken}. This is read from the steps (what was typed), not from what the synthetic personas said.`,
+        why: 'If real users also have to rephrase, the first wording may not match the words the site uses.', q: 'What words would you type to find this, and what do you do if the first results are not what you wanted?',
+        alt: ['The first results may have been fine and the persona may have typed again only to compare.', 'A correction of a typing slip counts the same way here.'] },
+      repeat: { title: p.text.replace(/^\d+ runs/, `${n} runs`), what: `${spoken}. This is read from the steps, not from what the synthetic personas said.`,
+        why: 'Doing the same thing again may mean the first try seemed to do nothing, or that the control gave no sign it had worked.', q: `After you use "${label}", how do you know it worked?`,
+        alt: ['A click that did nothing may be the tool\'s control picking and not the site.', 'The persona may have repeated an action on purpose, for example to page through results.'] },
+      detour: { title: `${n} runs needed ${sig.summary.detour_min_extra_steps} or more steps beyond the shortest successful path`, what: `${spoken}. This is read from the step counts, not from what the synthetic personas said.`,
+        why: 'The longer paths may point to a turn that is easy to miss, or a step that seems needed and is not.', q: 'Looking at the screens where these paths differ, which way would you go first, and why?',
+        alt: ['The shortest path is the fewest steps among a handful of runs, so a longer one may be ordinary spread between runs.'] },
+    }[p.kind];
+    const cands = p.steps.slice(0, 9).map(({ run, step }) => {
+      const r = byId.get(run), s = (r?.steps || []).find((x, i) => (Number.isFinite(x.step) ? x.step : i + 1) === step); if (!s) return null;
+      return { id: 'G' + (++g), source: 'walkthrough', kind: 'signal', run, step, size: r.size, sizes: [r.size], url: s.url, text: `Step ${step} on ${s.url}: ${p.text}`, shot: s.shot ? `runs/${run}/${s.shot}` : null, viewport: s.viewport, runs: [run], maybeTool: false, ...stepMark(s, s.viewport) };
+    }).filter(Boolean);
+    const personas = [...new Set(p.runs.map(id => byId.get(id)?.pid ?? String(id).split('__')[0]))];
+    out.push({
+      title: T.title, what: T.what, why: T.why, question_for_people: T.q, problem: 'confusion', theme: 'wayfinding', alternative_explanations: [...SIGNAL_DOUBTS, ...T.alt],
+      tool_limit_suspected: false, evidence_terms: [], evidence_kind: 'seen', foundBy: ['walkthrough', 'signals'], derived: 'signal', signal: { kind: p.kind, key: p.key },
+      evidenceCandidates: cands, shotCandidate: cands.find(c => c.shot && c.marks?.length) || cands.find(c => c.shot) || { id: 'none' }, section: 'task',
+      evidence_runs: p.runs, personas, runsWith: n, counts: { runs: n, personas: personas.length, steps: p.steps.length }, sizes: [...new Set(p.runs.map(id => byId.get(id)?.size).filter(Boolean))], cause_keys: {}, cause_key: p.key,
+    });
+  }
+  return out;
+}
+
 // Every count compared with a simpler one, made from the run steps without the term rules:
 //   a tool issue: runs with any failed step. Any other issue with terms: runs with a step that says all of its longest term (for a doubt, a step where the persona doubted). The end page issue: runs whose recorded end page is that page.
 //   They differ when the gap is more than 1 run or more than half of the larger count. A page check has no run counts and an issue without terms was counted from what it cited, so neither is compared.
@@ -372,7 +416,8 @@ export function countCheck(issue, ctx) {
   const runs = ctx?.runs || [], reported = issue.counts?.runs ?? 0;
   let independent, what;
   if (issue.section === 'page') return { ok: true, independent: null, note: 'A page check has no run counts, so there is nothing to compare.' };
-  if (issue.derived === 'shortcut') { const key = urlKey(issue.end_page); independent = runs.filter(r => key && urlKey(r.finalUrl) === key).length; what = 'runs whose recorded end page is that page'; }
+  if (issue.derived === 'signal' && issue.signal) { independent = independentRuns(issue.signal, runs); what = 'runs where a simpler count finds the same pattern'; }
+  else if (issue.derived === 'shortcut') { const key = urlKey(issue.end_page); independent = runs.filter(r => key && urlKey(r.finalUrl) === key).length; what = 'runs whose recorded end page is that page'; }
   else if (issue.section === 'tool') { independent = runs.filter(r => r.steps.some(failedStep)).length; what = 'runs with any failed step'; }
   else {
     const terms = issue.evidence_terms || [];
@@ -389,7 +434,7 @@ export function countCheck(issue, ctx) {
 const BANDS = ['Persona did not complete the task', 'Repeated across personas, runs or sizes', 'May cause confusion or hesitation', 'Cosmetic'];
 export function order(issues, totalRuns, ctx) {
   // the end page issue is made from the outcome, so it is made again, from the outcome as it is now
-  for (let k = issues.length - 1; k >= 0; k--) if (issues[k].derived === 'shortcut') issues.splice(k, 1);
+  for (let k = issues.length - 1; k >= 0; k--) if (issues[k].derived === 'shortcut' || issues[k].derived === 'signal') issues.splice(k, 1);
   let found = ctx;
   for (const i of issues) {
     const ev = i.evidenceCandidates || [];
@@ -417,6 +462,7 @@ export function order(issues, totalRuns, ctx) {
     }
   }
   if (found?.outcome) for (const n of shortcutIssues(issues, found)) { n.count_check = countCheck(n, found); if (!n.count_check.ok) n.alternative_explanations.push(`${COUNT_NOTE} ${n.count_check.independent}.`); issues.push(n); }
+  if (found?.runs?.length) for (const n of signalIssues(issues, found)) { n.count_check = countCheck(n, found); if (!n.count_check.ok) n.alternative_explanations.push(`${COUNT_NOTE} ${n.count_check.independent}.`); issues.push(n); }
   for (const i of issues) {
     if (i.section !== 'task') { i.rank = null; i.band = null; if (i.section === 'tool') i.demoted = 'Possibly caused by a limit of the tool, so it is not ranked with the task issues.'; continue; }
     if (i.theme === 'wayfinding' && i.problem === 'cosmetic') i.problem = 'confusion';   // where things are, or what an icon promises, is never merely visual
