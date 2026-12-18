@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+Fix: the 0.6.2 manifest still said 0.6.1; 0.6.3 has the right version. Use 0.6.3.
+
 ## 0.6.1
 
 Fix: a walk could stay alive for many minutes after the persona finished (found when the last action opened a microphone test in headless Chromium), so no report was produced.
