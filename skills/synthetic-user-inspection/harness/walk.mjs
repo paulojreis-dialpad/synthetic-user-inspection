@@ -27,6 +27,8 @@ const zoom = Number(arg('zoom', persona.context?.zoom ?? 1));
 const out = path.resolve(need('out')); fs.mkdirSync(path.join(out, 'steps'), { recursive: true });
 // A crash must leave a readable record (the batch only keeps the end of the output, so the message used to be lost).
 const crash = e => { try { fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ outcome: 'error', error: String(e?.message ?? e).split('\n').slice(0, 6).join(' | ').slice(0, 700), stack: String(e?.stack ?? '').split('\n').slice(1, 5).join(' | ').slice(0, 500), steps: 0 }, null, 1)); } catch {} console.error(e); process.exit(1); };
+let finishing = false;
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { if (!fs.existsSync(path.join(out, 'run.json'))) fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ outcome: 'error', error: `stopped by ${sig} ${finishing ? 'while closing the walk' : 'before the walk finished'}`, steps: 0 }, null, 1)); } catch {} process.exit(sig === 'SIGINT' ? 130 : 143); });
 process.on('uncaughtException', crash); process.on('unhandledRejection', crash);
 const provider = pickProvider(arg('provider'));
 const MODEL = modelFor(provider, arg('model'), 'persona'), EXEC_MODEL = modelFor(provider, arg('exec-model'), 'executor');
@@ -299,16 +301,18 @@ for (let step = 1; step <= MAX_STEPS; step++) {
   if (missStreak >= 4) { outcome = 'gave_up'; gaveUpBy = 'no-match'; entry.note = '4 descriptions in a row matched no control on the screen'; break; }
   if (deadEnds >= DEAD_ENDS) { outcome = 'gave_up'; gaveUpBy = 'patience'; entry.note = `${DEAD_ENDS} dead ends in a row (persona limit)`; break; }
 }
-const finalSnap = await snapshotAll(page).catch(() => null);
-const localAssets = await assets?.summary(finalSnap?.text ?? '').catch(() => null);
+// The persona is done. Whatever state the page is in (a permission prompt, a media-device wait), every step below has a time limit, so the walk always ends.
+const within = (ms, p, fallback = null) => { let t; return Promise.race([Promise.resolve(p).catch(() => fallback), new Promise(r => { t = setTimeout(() => r(fallback), ms); })]).finally(() => clearTimeout(t)); };
+finishing = true;
+const finalSnap = await within(15000, snapshotAll(page));
+const localAssets = await within(10000, assets?.summary(finalSnap?.text ?? ''));
 if (localAssets?.blocking) console.error('LOCAL ASSETS: ' + describeLocalAssets(localAssets, { localDevAssets: !!adapter.browser?.localDevAssets }));
 if (outcome !== 'success' && finalSnap && checkMet(task.success_check, page.url(), finalSnap.text)) outcome = outcome === 'false_finish' ? 'success_after_false_finish' : 'success';
-const finalText = await readFinalText(page, finalSnap);
-const finalUrl = page.url(); const dprNow = await retryNav(page, () => page.evaluate(() => devicePixelRatio)).catch(() => null);
+const finalText = await within(15000, readFinalText(page, finalSnap), finalSnap?.text ?? '');
+const finalUrl = page.url(); const dprNow = await within(5000, retryNav(page, () => page.evaluate(() => devicePixelRatio)));
 // Whatever the outcome, keep what the persona ended on: its title and a screenshot.
-const finalTitle = await retryNav(page, () => page.title()).catch(() => null);
-const finalShot = await retryNav(page, () => page.screenshot({ path: path.join(out, 'steps/final.png') })).then(() => 'steps/final.png', () => null);
-await browser.close();
+const finalTitle = await within(5000, retryNav(page, () => page.title()));
+const finalShot = await within(20000, retryNav(page, () => page.screenshot({ path: path.join(out, 'steps/final.png'), timeout: 15000 })).then(() => 'steps/final.png', () => null));
 // Nothing a persona tried to type into a refused field is kept, and emails are masked everywhere that is stored.
 for (const e of log) { if (e._attempt) { const hide = v => typeof v === 'string' ? v.split(e._attempt).join('[not stored]') : v; e.intention = hide(e.intention); e.memory_note = hide(e.memory_note); if (e.probe) for (const k of Object.keys(e.probe)) e.probe[k] = hide(e.probe[k]); delete e._attempt; }
   if (e.safety) { e.text = '[not typed]'; if ('typed' in e) e.typed = '[not typed]'; if (e.memory_note) e.memory_note = '[not stored: the persona was acting on a refused field]'; } else if (e.action === 'type' && isCredentialField({ type: e.target?.type, name: e.target?.name })) { e.text = '[credential, not stored]'; if ('typed' in e) e.typed = '[credential, not stored]'; } }
@@ -318,3 +322,7 @@ const run = { final_url: finalUrl, final_title: finalTitle, final_shot: finalSho
 if (blockedReason) Object.assign(run, { blocked_reason: blockedReason, blocked_detail: blockedDetail, blocked_url: blockedUrl });
 fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify(deepRedact(run), null, 1));
 console.log(JSON.stringify(deepRedact(run)));
+// Closing the browser comes last, after the results are on disk, and it cannot hold the walk: after 10 s the browser is killed and the process exits.
+await within(10000, browser.close());
+try { browser.process?.()?.kill('SIGKILL'); } catch {}
+process.exit(0);
