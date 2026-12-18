@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+Fix: a walk could stay alive for many minutes after the persona finished (found when the last action opened a microphone test in headless Chromium), so no report was produced.
+- Every step after the persona stops (snapshot, local-assets summary, final text, title, screenshot) now has a time limit and falls back to what it has.
+- `run.json` and `steps.json` are written before the browser closes; closing gets 10 s, then the browser is killed and the walk exits.
+- A walk stopped by SIGTERM or SIGINT writes a `run.json` saying so (exit 143 or 130) instead of leaving nothing.
+
 ## 0.6.0
 
 Safety fix: a run on a signed-in app whose profile was not signed in typed credentials into the company SSO.
